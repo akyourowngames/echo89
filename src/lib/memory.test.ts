@@ -96,11 +96,36 @@ describe("route generation", () => {
     expect(new Set(route.trackIds).size).toBe(4);
   });
 
+  it("reports the recent-playback penalty when the only candidate was played recently", () => {
+    const route = generateMemoryRoute({ tracks: [track("recent", "Artist One")], memories: [], start: calm, destination: charged, count: 1, seed: "recent", recentTrackIds: ["recent"] });
+    expect(route.stages[0].reason).toContain("recent playback");
+  });
+
   it("penalizes unavailable tracks for short routes", () => {
     const available = track("available", "Artist A", true);
     const missing = track("missing", "Artist B", false);
     const route = generateMemoryRoute({ tracks: [missing, available], memories: [], start: calm, destination: charged, count: 1, seed: "availability" });
     expect(route.trackIds[0]).toBe("available");
+  });
+
+  it("uses attached memories as a weighted emotional signal and clamps stage scores", () => {
+    const sonicProfiles = {
+      a: { trackId: "a", energy: 0.1, brightness: 0.1, texture: 0.1, rhythmicity: 0.1, status: "analyzed" as const, analysisVersion: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+      b: { trackId: "b", energy: 0.1, brightness: 0.1, texture: 0.1, rhythmicity: 0.1, status: "analyzed" as const, analysisVersion: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
+    };
+    const route = generateMemoryRoute({
+      tracks: [track("a", "Artist One"), track("b", "Artist Two")],
+      memories: [memory("attached", { trackId: "b", emotionalProfile: charged })],
+      start: charged,
+      destination: charged,
+      count: 1,
+      seed: "memory-weight",
+      sonicProfiles,
+    });
+    expect(route.trackIds[0]).toBe("b");
+    expect(route.stages[0].reason).toContain("saved memory");
+    expect(route.stages[0].score).toBeGreaterThanOrEqual(0);
+    expect(route.stages[0].score).toBeLessThanOrEqual(1);
   });
 });
 
@@ -120,8 +145,9 @@ describe("commands, filtering, migration, and backup", () => {
   it("normalizes legacy records and validates export/import data", () => {
     const legacy = { ...memory("legacy"), emotionalProfile: undefined, visualProfile: undefined, sceneTags: undefined } as unknown as SongMemory;
     expect(normalizeMemory(legacy).emotionalProfile.energy).toBeGreaterThanOrEqual(0);
-    const backup = makeBackup([memory("one")], [], {});
+    const backup = makeBackup([memory("one")], [], { theme: "midnight", preferences: { volume: 0.4, muted: true, shuffle: false, repeat: "all" } });
     expect(validateBackup(backup)?.memories).toHaveLength(1);
+    expect(validateBackup(backup)?.settings.theme).toBe("midnight");
     expect(validateBackup({ ...backup, format: "wrong" })).toBeNull();
   });
 });

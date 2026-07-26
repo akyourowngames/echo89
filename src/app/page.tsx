@@ -6,6 +6,7 @@ import { MemoryCaptureDialog, MemoryDraft } from "@/components/MemoryCaptureDial
 import { MemoryConstellation } from "@/components/MemoryConstellation";
 import { MemoryReplayOverlay } from "@/components/MemoryReplayOverlay";
 import { MemoryRoutes } from "@/components/MemoryRoutes";
+import { RouteJourneyOverlay } from "@/components/RouteJourneyOverlay";
 import { MemoryTimeline } from "@/components/MemoryTimeline";
 import { MusicLibrary, LibrarySort } from "@/components/MusicLibrary";
 import { RetroPlayer } from "@/components/RetroPlayer";
@@ -72,6 +73,8 @@ export default function Home() {
   const [routeStartId, setRouteStartId] = useState<string>();
   const [routeDestinationId, setRouteDestinationId] = useState<string>();
   const [activeRoute, setActiveRoute] = useState<SavedRoute>();
+  const [journeyOpen, setJourneyOpen] = useState(false);
+  const [recentTrackIds, setRecentTrackIds] = useState<string[]>([]);
   const [timelineSearch, setTimelineSearch] = useState("");
   const [online, setOnline] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -162,7 +165,7 @@ export default function Home() {
     const hydrate = async () => {
       if (!echoDb) { setHydrated(true); return; }
       try {
-        const [storedTracks, storedQueue, storedMemories, storedRoutes, storedSonicProfiles, savedTheme, savedPreferences, savedActiveId] = await Promise.all([
+        const [storedTracks, storedQueue, storedMemories, storedRoutes, storedSonicProfiles, savedTheme, savedPreferences, savedActiveId, demoMemoriesInitialized, savedRecentTrackIds] = await Promise.all([
           echoDb.tracks.toArray(),
           echoDb.queue.orderBy("position").toArray(),
           echoDb.memories.toArray(),
@@ -171,12 +174,16 @@ export default function Home() {
           readSetting<Theme>("theme"),
           readSetting<PlayerPreferences>("player-preferences"),
           readSetting<string>("active-track"),
+          readSetting<boolean>("demo-memories-initialized"),
+          readSetting<string[]>("recent-track-ids"),
         ]);
         const restoredTracks = storedTracks.map(fromStoredTrack).filter((track) => Boolean(track.url));
         const available = [...demoTracks, ...restoredTracks];
         const restoredQueue = storedQueue.map((entry) => entry.trackId).filter((id) => available.some((track) => track.id === id));
-        const initialMemories = storedMemories.length ? storedMemories : demoMemories();
-        if (!storedMemories.length) await echoDb.memories.bulkPut(initialMemories);
+        const shouldSeedDemos = !storedMemories.length && !demoMemoriesInitialized;
+        const initialMemories = storedMemories.length ? storedMemories : shouldSeedDemos ? demoMemories() : [];
+        if (shouldSeedDemos) await echoDb.memories.bulkPut(initialMemories);
+        if (storedMemories.length || shouldSeedDemos) await saveSetting("demo-memories-initialized", true);
         setLocalTracks(restoredTracks);
         setMemories(initialMemories);
         setRoutes(storedRoutes);
@@ -185,6 +192,7 @@ export default function Home() {
         if (savedTheme && themes[savedTheme]) setTheme(savedTheme);
         if (savedPreferences) setPreferences({ ...defaultPreferences, ...savedPreferences });
         if (savedActiveId && available.some((track) => track.id === savedActiveId)) setActiveId(savedActiveId);
+        if (Array.isArray(savedRecentTrackIds)) setRecentTrackIds(savedRecentTrackIds.filter((id): id is string => typeof id === "string").slice(0, 20));
         await updateStorageEstimate();
         restoredTracks.filter((track) => !track.cover).forEach((track) => { void enrichTrack(track, true); });
       } catch {
@@ -203,7 +211,8 @@ export default function Home() {
     void saveSetting("theme", theme);
     void saveSetting("player-preferences", preferences);
     void saveSetting("active-track", activeId);
-  }, [activeId, hydrated, preferences, theme]);
+    void saveSetting("recent-track-ids", recentTrackIds);
+  }, [activeId, hydrated, preferences, recentTrackIds, theme]);
 
   useEffect(() => {
     const db = echoDb;
@@ -248,6 +257,10 @@ export default function Home() {
     setAutoplayRequest((request) => request + 1);
     setView("player");
     setNotice(`Now loading ${track.title}.`);
+  }, []);
+
+  const rememberPlayback = useCallback((trackId: string) => {
+    setRecentTrackIds((current) => [trackId, ...current.filter((id) => id !== trackId)].slice(0, 20));
   }, []);
 
   const openTrack = useCallback((trackId: string) => {
@@ -392,7 +405,7 @@ export default function Home() {
     const startLabel = startMemory?.title ?? input.startMood ?? "Origin";
     const destinationLabel = destinationMemory?.title ?? input.destinationMood ?? "Destination";
     const seed = `${startMemory?.id ?? input.startMood}|${destinationMemory?.id ?? input.destinationMood}|${input.count}|${library.map((track) => track.id).sort().join(",")}`;
-    const generated = generateMemoryRoute({ tracks: library, memories, start, destination, count: input.count, seed, sonicProfiles });
+    const generated = generateMemoryRoute({ tracks: library, memories, start, destination, count: input.count, seed, sonicProfiles, recentTrackIds });
     const route: SavedRoute = {
       ...generated,
       id: `route-${crypto.randomUUID()}`,
@@ -407,7 +420,7 @@ export default function Home() {
     setRoutes((current) => [route, ...current]);
     setNotice(`Route saved with ${route.trackIds.length} reproducible stages.`);
     return route;
-  }, [library, memories, sonicProfiles]);
+  }, [library, memories, recentTrackIds, sonicProfiles]);
 
   const saveSonicProfile = useCallback((profile: SonicProfile) => {
     setSonicProfiles((current) => ({ ...current, [profile.trackId]: profile }));
@@ -421,6 +434,7 @@ export default function Home() {
     setQueueIds(routeTracks.map((track) => track.id));
     setActiveId(firstPlayable.id);
     setActiveRoute(route);
+    setJourneyOpen(true);
     setReplayMemory(undefined);
     setAutoplayRequest((request) => request + 1);
     setView("player");
@@ -431,7 +445,7 @@ export default function Home() {
     if (!window.confirm(`Delete route “${route.title}”?`)) return;
     await echoDb?.routes.delete(route.id);
     setRoutes((current) => current.filter((item) => item.id !== route.id));
-    if (activeRoute?.id === route.id) setActiveRoute(undefined);
+    if (activeRoute?.id === route.id) { setActiveRoute(undefined); setJourneyOpen(false); }
   }, [activeRoute?.id]);
 
   const exportData = useCallback(() => {
@@ -464,9 +478,20 @@ export default function Home() {
       const mergedRoutes = [...routeMap.values()];
       await echoDb?.memories.bulkPut(mergedMemories);
       await echoDb?.routes.bulkPut(mergedRoutes);
+      const importedTheme = backup.settings.theme;
+      const importedPreferences = backup.settings.preferences;
+      if (importedTheme && importedTheme in themes) {
+        setTheme(importedTheme as Theme);
+        await saveSetting("theme", importedTheme);
+      }
+      if (importedPreferences && typeof importedPreferences === "object") {
+        const restoredPreferences = { ...defaultPreferences, ...importedPreferences };
+        setPreferences(restoredPreferences);
+        await saveSetting("player-preferences", restoredPreferences);
+      }
       setMemories(mergedMemories);
       setRoutes(mergedRoutes);
-      setNotice(`Imported ${backup.memories.length} memories with duplicate-safe merging.`);
+      setNotice(`Imported ${backup.memories.length} memories and restored available settings.`);
     } catch {
       setNotice("That backup could not be read. No existing data was changed.");
     }
@@ -521,8 +546,8 @@ export default function Home() {
         {(view === "player" || view === "library") && <div className="intro-row"><div><p className="eyebrow">PERSONAL AUDIO ARCHIVE</p><h1>Play the songs.<br /><em>Keep the feeling.</em></h1></div><div className="intro-copy">Classic music players played files.<br />Echo89 remembers what they meant.</div></div>}
 
         {view === "player" && activeTrack && <section id="player" className="player-stage" aria-label="Music player"><div className="stage-label"><span>NOW PLAYING</span><span>{String(Math.max(0, playerQueue.findIndex((track) => track.id === activeTrack.id)) + 1).padStart(2, "0")} / {String(playerQueue.length).padStart(2, "0")}</span></div>
-          <RetroPlayer tracks={playerQueue} activeTrack={activeTrack} onTrackChange={setActiveId} onNotice={setNotice} autoplayRequest={autoplayRequest} seekRequest={seekRequest} preferences={preferences} onPreferencesChange={setPreferences} onRemoveFromQueue={removeFromQueue} onClearQueue={clearQueue} onAddMemory={openCapture} onSonicProfile={saveSonicProfile} />
-          {activeRoute && <div className="route-mode-banner"><div><p>MEMORY ROUTE ACTIVE</p><strong>{activeRoute.title}</strong></div><div><span>Stage {Math.max(1, activeRouteStage + 1)} / {activeRoute.stages.length}</span><b>{activeRoute.stages[Math.max(0, activeRouteStage)]?.label}</b></div><i><b style={{ width: `${((Math.max(0, activeRouteStage) + 1) / activeRoute.stages.length) * 100}%` }} /></i><button onClick={() => setActiveRoute(undefined)}>Exit route</button></div>}
+          <RetroPlayer tracks={playerQueue} activeTrack={activeTrack} onTrackChange={setActiveId} onPlaybackStart={rememberPlayback} onNotice={setNotice} autoplayRequest={autoplayRequest} seekRequest={seekRequest} preferences={preferences} onPreferencesChange={setPreferences} onRemoveFromQueue={removeFromQueue} onClearQueue={clearQueue} onAddMemory={openCapture} onSonicProfile={saveSonicProfile} />
+          {activeRoute && <div className="route-mode-banner"><div><p>MEMORY ROUTE ACTIVE</p><strong>{activeRoute.title}</strong></div><div><span>Stage {Math.max(1, activeRouteStage + 1)} / {activeRoute.stages.length}</span><b>{activeRoute.stages[Math.max(0, activeRouteStage)]?.label}</b></div><i><b style={{ width: `${((Math.max(0, activeRouteStage) + 1) / activeRoute.stages.length) * 100}%` }} /></i><button onClick={() => setJourneyOpen(true)}>Open journey</button><button onClick={() => { setActiveRoute(undefined); setJourneyOpen(false); }}>Exit route</button></div>}
           <div className="stage-noise">ECHO89 // PERSONAL TRANSMISSION</div><p className="player-notice" aria-live="polite">{notice}</p>
           {replayMemory && <MemoryReplayOverlay memory={replayMemory} track={library.find((track) => track.id === replayMemory.trackId)} onClose={() => setReplayMemory(undefined)} />}
         </section>}
@@ -540,6 +565,7 @@ export default function Home() {
     </div>
     <ThemeSwitcher theme={theme} themes={themes} onChange={setTheme} />
     <MemoryCaptureDialog open={captureOpen} track={captureTrack} playbackTimestamp={captureTimestamp} initialMemory={editingMemory} onClose={() => { setCaptureOpen(false); setEditingMemory(undefined); }} onSave={saveMemory} />
+    {activeRoute && journeyOpen && <RouteJourneyOverlay route={activeRoute} activeTrackId={activeId} tracks={library} memories={memories} onExit={() => { setJourneyOpen(false); setActiveRoute(undefined); }} />}
     <input ref={inputRef} className="sr-only" type="file" accept="audio/*" multiple onChange={handleImport} aria-label="Import music from your device" />
     <input ref={backupInputRef} className="sr-only" type="file" accept="application/json,.json" onChange={importData} aria-label="Import Echo89 memory backup" />
   </main>;

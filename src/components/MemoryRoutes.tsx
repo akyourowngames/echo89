@@ -51,7 +51,7 @@ export function MemoryRoutes({ memories, tracks, routes, initialStartId, initial
     </div>
     <div className="saved-routes">{routeList.length ? routeList.map((route) => <article className="route-card" key={route.id}><div className="route-card-top"><div><p className="eyebrow">SAVED ROUTE · V{route.generationVersion}</p><h3>{route.title}</h3></div><div><button onClick={() => onStart(route)}>Start route</button><button className="danger" onClick={() => onDelete(route)}>Delete</button></div></div><ol>{route.stages.map((stage, index) => {
       const track = tracks.find((item) => item.id === stage.trackId);
-      return <li key={`${stage.trackId}-${index}`}><span>{String(index + 1).padStart(2, "0")}</span><i /><div><strong>{stage.label}</strong><b>{track ? `${track.title} — ${track.artist}` : "Unavailable track"}</b><p>{stage.reason}</p></div><output>{Math.round(stage.score * 100)}</output></li>;
+      return <li key={`${stage.trackId}-${index}`}><span>{String(index + 1).padStart(2, "0")}</span><i /><div><strong>{stage.label}</strong><b>{track ? `${track.title} — ${track.artist}` : "Unavailable track"}</b><p>{stage.reason}</p></div><output>{Math.round(Math.max(0, Math.min(1, stage.score)) * 100)}</output></li>;
     })}</ol><footer>Seed {route.seed.slice(0, 18)} · {route.trackIds.length} stops · stored locally</footer></article>) : <div className="memory-empty"><span>↝</span><h3>No route saved yet.</h3><p>Choose memories or moods above. The same inputs and seed always produce the same path.</p></div>}</div>
   </section>;
 }

@@ -188,6 +188,24 @@ function sonicAsEmotion(profile: SonicProfile): EmotionalProfile {
   };
 }
 
+function blendProfiles(sonic: EmotionalProfile, memory: EmotionalProfile | undefined, memoryWeight: number): EmotionalProfile {
+  if (!memory || memoryWeight <= 0) return sonic;
+  const keys = Object.keys(neutralProfile) as Array<keyof EmotionalProfile>;
+  return keys.reduce((result, key) => {
+    result[key] = clamp01(sonic[key] * (1 - memoryWeight) + memory[key] * memoryWeight);
+    return result;
+  }, {} as EmotionalProfile);
+}
+
+function attachedMemoryProfile(trackId: string, memories: SongMemory[]): { profile?: EmotionalProfile; weight: number; count: number } {
+  const attached = memories.filter((memory) => memory.trackId === trackId);
+  if (!attached.length) return { weight: 0, count: 0 };
+  // A single saved moment contributes 30%; repeated memories can carry up to
+  // half of the route decision without erasing what the audio itself sounds like.
+  const weight = Math.min(0.5, 0.3 + Math.log2(attached.length) * 0.08);
+  return { profile: averageProfiles(attached.map((memory) => memory.emotionalProfile)), weight, count: attached.length };
+}
+
 function stageLabel(progress: number): string {
   if (progress <= 0.15) return "Origin";
   if (progress <= 0.42) return "Signal rising";
@@ -214,19 +232,21 @@ export function generateMemoryRoute(input: {
     const target = interpolateProfile(input.start, input.destination, progress);
     const scored = available.map((track) => {
       const sonic = input.sonicProfiles?.[track.id] ?? estimatedSonicProfile(track);
-      const distance = emotionalDistance(sonicAsEmotion(sonic), target);
+      const memoryProfile = attachedMemoryProfile(track.id, input.memories);
+      const distance = emotionalDistance(blendProfiles(sonicAsEmotion(sonic), memoryProfile.profile, memoryProfile.weight), target);
       const previousArtist = selected.at(-1)?.artist;
       const artistPenalty = previousArtist && previousArtist.toLowerCase() === track.artist.toLowerCase() ? 0.18 : 0;
       const repeatPenalty = input.recentTrackIds?.includes(track.id) ? 0.12 : 0;
       const unavailablePenalty = !track.url ? 0.75 : 0;
       const tieBreak = (hashString(`${input.seed}|${index}|${track.id}`) % 1000) / 1_000_000;
-      return { track, sonic, distance, artistPenalty, repeatPenalty, unavailablePenalty, score: 1 - distance - artistPenalty - repeatPenalty - unavailablePenalty + tieBreak };
+      return { track, sonic, distance, artistPenalty, repeatPenalty, unavailablePenalty, memoryProfile, score: 1 - distance - artistPenalty - repeatPenalty - unavailablePenalty + tieBreak };
     }).sort((left, right) => right.score - left.score || left.track.id.localeCompare(right.track.id));
     const winner = scored[0];
     selected.push(winner.track);
     available.splice(available.findIndex((track) => track.id === winner.track.id), 1);
     const reasonBits = [
       `its profile is ${winner.distance < 0.22 ? "very close" : winner.distance < 0.4 ? "a useful bridge" : "the closest available match"} to this stage`,
+      winner.memoryProfile.count ? `blending ${Math.round(winner.memoryProfile.weight * 100)}% from ${winner.memoryProfile.count} saved ${winner.memoryProfile.count === 1 ? "memory" : "memories"}` : "",
       winner.artistPenalty ? "with an artist-repeat penalty applied" : "",
       winner.repeatPenalty ? "while accounting for recent playback" : "",
       winner.unavailablePenalty ? "although its audio is currently unavailable" : "",
@@ -236,7 +256,7 @@ export function generateMemoryRoute(input: {
       label: stageLabel(progress),
       reason: `Selected because ${reasonBits.join(", ")}.`,
       target,
-      score: Number(winner.score.toFixed(4)),
+      score: Number(clamp01(winner.score).toFixed(4)),
     };
   });
   return { trackIds: selected.map((track) => track.id), seed: input.seed, generationVersion: ROUTE_GENERATION_VERSION, stages };

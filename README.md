@@ -36,7 +36,8 @@ Next.js App Router
 └── Server routes
     ├── /api/music/metadata          sanitized MusicBrainz search
     ├── /api/music/artwork/[id]      cached Cover Art Archive proxy
-    └── /api/memories/enrich         optional structured AI enrichment
+    ├── /api/memories/enrich         optional Kilo free-model enrichment
+    └── /api/memories/models         live Kilo free-model discovery
 ```
 
 The IndexedDB database intentionally retains its original internal name during the Echo89 rebrand so existing local libraries migrate instead of being erased. Schema version 2 adds memories, sonic profiles, and routes.
@@ -49,7 +50,7 @@ Every saved memory receives a usable structure:
 - energy, valence, intensity, nostalgia, and focus values from `0` to `1`
 - atmosphere, gradient, and motion hints
 
-The memory is committed to IndexedDB first. Echo89 immediately creates deterministic local Memory DNA from the note and selected moods, so the full experience works offline. If `OPENAI_API_KEY` is configured, a server-only route can replace that fallback with validated structured output. Malformed or unavailable AI output never blocks saving and never replaces valid local data.
+The memory is committed to IndexedDB first. Echo89 immediately creates deterministic local Memory DNA from the note and selected moods, so the full experience works offline. The optional server route uses Kilo's free-model gateway and validates the returned JSON before accepting it. Malformed or unavailable output never blocks saving and never replaces valid local data.
 
 ## Memory Routes
 
@@ -77,7 +78,7 @@ The same inputs and seed produce the same route. Every stage exposes its score a
 
 Artwork lookup does **not** require an API key. Echo89 first reads embedded cover art. Coverless tracks are matched through the public MusicBrainz API, then the image is fetched through Echo89’s cached Cover Art Archive proxy. A deliberate server-side rate limit, timeout, descriptive user agent, and confidence thresholds avoid reckless matches.
 
-The optional memory-enrichment route does require an OpenAI API key:
+The optional memory-enrichment route uses Kilo. It defaults to an anonymously accessible `:free` model, so no key is required for the default setup. Add a Kilo key only if you want authenticated Kilo usage or a different allowed model:
 
 ```powershell
 Copy-Item .env.example .env.local
@@ -85,7 +86,7 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-Never put the key in a `NEXT_PUBLIC_` variable. On Vercel, add `OPENAI_API_KEY` under Project Settings → Environment Variables and redeploy. `OPENAI_MEMORY_MODEL` is optional.
+Never put the key in a `NEXT_PUBLIC_` variable. On Vercel, add `KILO_API_KEY` under Project Settings → Environment Variables and redeploy. `KILO_MEMORY_MODEL` is optional and must be a currently available Kilo model ID. The live `/api/memories/models` route lists the currently available free IDs.
 
 ## Run locally
 

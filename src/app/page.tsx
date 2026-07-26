@@ -350,7 +350,7 @@ export default function Home() {
         const enriched: SongMemory = { ...locallyAnalyzed, ...dna, aiStatus: "complete", updatedAt: new Date().toISOString() };
         await echoDb?.memories.put(enriched);
         setMemories((current) => current.map((item) => item.id === enriched.id ? enriched : item));
-        setNotice("Memory DNA enriched privately through the server route.");
+        setNotice("Memory DNA enriched through Kilo's server-side route.");
       }).catch(() => undefined);
     } catch (error) {
       setNotice(error instanceof DOMException && error.name === "QuotaExceededError" ? "Browser storage is full. Export your memories, then free some local space." : "This memory could not be saved. Your note remains open.");

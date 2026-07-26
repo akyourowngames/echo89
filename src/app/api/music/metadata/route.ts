@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
-interface MusicBrainzRelease { id: string; title?: string; date?: string; }
+interface MusicBrainzRelease {
+  id: string;
+  title?: string;
+  date?: string;
+  "cover-art-archive"?: { artwork?: boolean; front?: boolean; back?: boolean; count?: number };
+}
 interface MusicBrainzRecording {
   id: string;
   score?: number;
@@ -23,6 +28,17 @@ function escapeLucene(value: string): string {
   return value.replace(/[+\-!(){}[\]^"~*?:\\/]|&&|\|\|/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function filenameHypothesisQuery(title: string): string {
+  const words = escapeLucene(title).split(" ").filter(Boolean);
+  if (words.length < 3) return escapeLucene(title);
+  const splits = Array.from({ length: Math.min(3, words.length - 1) }, (_, index) => index + 1);
+  return splits.map((split) => {
+    const possibleArtist = words.slice(0, split).join(" ");
+    const possibleTitle = words.slice(split).join(" ");
+    return `(recording:\"${possibleTitle}\" AND artist:\"${possibleArtist}\")`;
+  }).join(" OR ");
+}
+
 function firstYear(value?: string): number | undefined {
   const year = Number(value?.slice(0, 4));
   return Number.isInteger(year) && year > 1800 && year < 2200 ? year : undefined;
@@ -40,16 +56,19 @@ export async function POST(request: NextRequest) {
     const title = safeText(body.title);
     const artist = safeText(body.artist);
     const album = safeText(body.album);
-    if (!title || !artist || artist === "On this device") {
-      return NextResponse.json({ error: "A title and artist are required for enrichment." }, { status: 400 });
+    if (!title) {
+      return NextResponse.json({ error: "A title is required for enrichment." }, { status: 400 });
     }
 
-    const cacheKey = `${title.toLowerCase()}|${artist.toLowerCase()}|${album.toLowerCase()}`;
+    const reliableArtist = artist && artist.toLowerCase() !== "on this device" ? artist : "";
+    const cacheKey = `${title.toLowerCase()}|${reliableArtist.toLowerCase()}|${album.toLowerCase()}`;
     const cached = cache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return NextResponse.json(cached.payload);
 
-    const clauses = [`recording:\"${escapeLucene(title)}\"`, `artist:\"${escapeLucene(artist)}\"`];
-    if (album) clauses.push(`release:\"${escapeLucene(album)}\"`);
+    const clauses = reliableArtist
+      ? [`recording:\"${escapeLucene(title)}\"`, `artist:\"${escapeLucene(reliableArtist)}\"`]
+      : [filenameHypothesisQuery(title)];
+    if (album && reliableArtist) clauses.push(`release:\"${escapeLucene(album)}\"`);
     const endpoint = new URL("https://musicbrainz.org/ws/2/recording/");
     endpoint.searchParams.set("query", clauses.join(" AND "));
     endpoint.searchParams.set("fmt", "json");
@@ -59,7 +78,7 @@ export async function POST(request: NextRequest) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6500);
     const response = await fetch(endpoint, {
-      headers: { "Accept": "application/json", "User-Agent": "Echo98/0.1 (local-first music player hackathon demo)" },
+      headers: { "Accept": "application/json", "User-Agent": "Echo89/0.2 (local-first music player hackathon demo)" },
       signal: controller.signal,
       next: { revalidate: 60 * 60 },
     });
@@ -67,19 +86,23 @@ export async function POST(request: NextRequest) {
     if (!response.ok) return NextResponse.json({ error: "Metadata service is unavailable." }, { status: 502 });
 
     const data = await response.json() as { recordings?: MusicBrainzRecording[] };
-    const match = data.recordings?.find((recording) => Number(recording.score ?? 0) >= 88 && recording.id && recording.title);
+    const minimumScore = reliableArtist ? 82 : 68;
+    const candidates = data.recordings?.filter((recording) => Number(recording.score ?? 0) >= minimumScore && recording.id && recording.title) ?? [];
+    const match = candidates.find((recording) => recording.releases?.length) ?? candidates[0];
     if (!match) return NextResponse.json({ match: null });
 
-    const release = match.releases?.[0];
+    const release = match.releases?.find((candidate) => candidate["cover-art-archive"]?.front)
+      ?? match.releases?.find((candidate) => candidate["cover-art-archive"]?.artwork)
+      ?? match.releases?.[0];
     const payload = {
       match: {
         title: match.title,
-        artist: match["artist-credit"]?.map((credit) => credit.name).filter(Boolean).join(", ") || artist,
+        artist: match["artist-credit"]?.map((credit) => credit.name).filter(Boolean).join(", ") || reliableArtist || "Unknown artist",
         album: release?.title || album || undefined,
         year: firstYear(release?.date || match["first-release-date"]),
         musicBrainzRecordingId: match.id,
         musicBrainzReleaseId: release?.id,
-        artworkUrl: release?.id ? `https://coverartarchive.org/release/${encodeURIComponent(release.id)}/front-250` : undefined,
+        artworkUrl: release?.id ? `/api/music/artwork/${encodeURIComponent(release.id)}` : undefined,
       },
     };
     cache.set(cacheKey, { payload, expiresAt: Date.now() + 1000 * 60 * 60 * 24 });

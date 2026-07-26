@@ -1,33 +1,95 @@
-# Echo98
+# Echo89
 
-Echo98 is a local-first music player for the moment after a song ends but the feeling stays. It modernizes the compact, expressive personality of classic desktop players without carrying forward their bitmap UI.
+Echo89 is a private, local-first music player for saving the feeling around a song—not only the file. It combines a modern desktop-player personality with memory capture, replayable moments, an emotional constellation, and deterministic Memory Routes.
 
-> Classic players played files. Echo98 connects music with memories.
+> Classic players played files. Echo89 remembers what they meant.
 
-## MVP features
+Live app: [echo89.vercel.app](https://echo89.vercel.app)
 
-- Custom Echo98 player built on `HTMLAudioElement`, not a visible legacy player skin
-- Spectrum visualization and a seven-band Web Audio equalizer
-- Queue controls, seek, volume/mute, shuffle, repeat modes, and keyboard-accessible controls
-- Generated, royalty-free WAV demo signals in `public/audio/`
-- Multi-file local import with duplicate detection and embedded title, artist, album, year, duration, and artwork extraction
-- Artwork fallbacks built into the UI when a file does not include cover art
-- Optional metadata enrichment through MusicBrainz and Cover Art Archive—only track text metadata is sent, never audio
-- IndexedDB persistence through Dexie for local tracks, their audio/artwork Blobs, queue, player preferences, and theme
-- Searchable/sortable library with queue, enrichment, and remove actions
-- Mobile-friendly sidebar, player, queue, library, themes, and a memory-card preview dialog
+## What ships
+
+- Fully custom, responsive Echo89 player using `HTMLAudioElement` and the Web Audio API
+- Real seek, queue, next/previous, shuffle, repeat, volume, spectrum, and seven-band equalizer controls
+- Multi-file local audio import with embedded metadata/artwork extraction and duplicate detection
+- Automatic title cleanup for download-style filenames such as `Artist Song (mp3.pm).mp3`
+- Optional MusicBrainz matching and same-origin Cover Art Archive proxy—no artwork API key required
+- Local memory capture with title, note, date, approximate time, place, people, moods, photo, and playback timestamp
+- Replay that opens the saved moment and seeks to its stored timestamp
+- Searchable, filterable, editable memory timeline
+- Stable SVG Memory Constellation with pan, zoom, keyboard access, list fallback, and route endpoint selection
+- Deterministic Memory Routes generated from real library and memory data, with scores and stage explanations
+- `Ctrl/Cmd + K` command bar for navigation, search, replay, and route generation
+- Locally cached sonic profiles measured only after explicit playback
+- Validated JSON export/import for memories, routes, and safe settings
+- Three switchable themes and mobile navigation
 
 ## Architecture
 
 ```text
 Next.js App Router
-├── Client: audio playback, Web Audio visualizer, metadata parsing, IndexedDB, local files
-└── Route handler: sanitized MusicBrainz metadata lookup and Cover Art Archive URL resolution
+├── Browser only
+│   ├── HTMLAudioElement + Web Audio
+│   ├── local file and embedded metadata parsing
+│   ├── Dexie / IndexedDB
+│   ├── tracks, queue, memories, routes, settings
+│   └── deterministic Memory DNA and route engine
+└── Server routes
+    ├── /api/music/metadata          sanitized MusicBrainz search
+    ├── /api/music/artwork/[id]      cached Cover Art Archive proxy
+    └── /api/memories/enrich         optional structured AI enrichment
 ```
 
-Imported music remains in the browser. Echo98 never uploads audio files, local paths, or library contents. Browser storage is finite; the app shows an approximate quota and lets users request storage protection when their browser supports it.
+The IndexedDB database intentionally retains its original internal name during the Echo89 rebrand so existing local libraries migrate instead of being erased. Schema version 2 adds memories, sonic profiles, and routes.
+
+## Memory DNA
+
+Every saved memory receives a usable structure:
+
+- moods and scene tags
+- energy, valence, intensity, nostalgia, and focus values from `0` to `1`
+- atmosphere, gradient, and motion hints
+
+The memory is committed to IndexedDB first. Echo89 immediately creates deterministic local Memory DNA from the note and selected moods, so the full experience works offline. If `OPENAI_API_KEY` is configured, a server-only route can replace that fallback with validated structured output. Malformed or unavailable AI output never blocks saving and never replaces valid local data.
+
+## Memory Routes
+
+A route interpolates between an origin and destination emotional profile. Each stage scores real library tracks by:
+
+- emotional distance from the target stage
+- measured or deterministically estimated sonic profile
+- artist repetition penalty
+- recent-playback penalty
+- unavailable-audio penalty
+- stable seeded tie-breaking
+
+The same inputs and seed produce the same route. Every stage exposes its score and a plain-language selection reason.
+
+## Privacy
+
+- Imported audio, embedded artwork, personal photos, memories, and sonic samples stay in the browser.
+- Audio bytes, file paths, photos, and the full library are never sent to Echo89 server routes.
+- Artwork lookup sends only cleaned track text to MusicBrainz.
+- Optional AI enrichment sends only the current memory text, selected moods, place, and associated track text.
+- JSON backups exclude audio Blobs and photos by design.
+- There are no accounts, analytics, or cloud-sync requirements.
+
+## Artwork and API keys
+
+Artwork lookup does **not** require an API key. Echo89 first reads embedded cover art. Coverless tracks are matched through the public MusicBrainz API, then the image is fetched through Echo89’s cached Cover Art Archive proxy. A deliberate server-side rate limit, timeout, descriptive user agent, and confidence thresholds avoid reckless matches.
+
+The optional memory-enrichment route does require an OpenAI API key:
+
+```powershell
+Copy-Item .env.example .env.local
+# Edit .env.local and add your key.
+npm run dev
+```
+
+Never put the key in a `NEXT_PUBLIC_` variable. On Vercel, add `OPENAI_API_KEY` under Project Settings → Environment Variables and redeploy. `OPENAI_MEMORY_MODEL` is optional.
 
 ## Run locally
+
+Requirements: Node.js 20+ and npm.
 
 ```bash
 npm install
@@ -36,48 +98,43 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+## Quality gates
+
 ```bash
-npx tsc --noEmit
 npm run lint
+npm run typecheck
+npm test
 npm run build
 npm run start
 ```
 
-## Demo audio
+The Vitest suite covers Memory DNA fallback and validation, emotional/sonic distance, interpolation endpoints, deterministic route generation, availability penalties, command parsing, timeline filtering, legacy-memory normalization, and backup validation.
 
-The two short files in `public/audio/` are synthesized WAV tones created only for playback verification. Replace them by editing `src/data/demoTracks.ts` and adding royalty-free or self-owned audio to `public/audio/`. Do not add commercial recordings to the repository.
+## Demo flow
 
-## Metadata and artwork
+1. Play a legal synthesized demo signal or import an audio file you own.
+2. Choose **Capture this moment**, write a note, select moods, and save.
+3. Open **Timeline** and replay the memory at its saved timestamp.
+4. Open **Memories** to explore the stable constellation.
+5. Select origin and destination nodes, then open **Routes**.
+6. Generate and start a reproducible emotional journey.
+7. Press `Ctrl/Cmd + K` and try `Replay my latest memory` or `Build a journey from nervous to confident`.
+8. Export a memory backup from the Data controls.
 
-Echo98 reads embedded metadata in the browser with `music-metadata`. If a local track has reliable embedded metadata, that remains the source of truth. The optional enrichment action sends only a sanitized title, artist, and album to the app’s `/api/music/metadata` route. That route rate-limits MusicBrainz calls, uses a timeout and conservative score threshold, and returns a Cover Art Archive URL only when a strong release match exists.
+When the memory database is empty, Echo89 seeds clearly labeled demo memories attached only to the repository’s synthesized demo tracks.
 
-No MusicBrainz or Cover Art Archive API key is required.
+## Demo audio and legal note
 
-MusicBrainz asks clients to identify themselves and stay below one request per second; the route follows those requirements. See the [MusicBrainz Web Service documentation](https://musicbrainz.org/doc/Web_Service) and [MusicBrainz API guidance](https://musicbrainz.org/doc/MusicBrainz_API).
+The files in `public/audio/` are short synthesized WAV tones created for verification. Do not commit commercial recordings or personal imports. Echo89 is an independent hackathon project and is not affiliated with, endorsed by, or connected to Winamp or its owners. No Webamp or legacy Winamp skin is shipped or displayed.
 
-## Vercel deployment
+## Known limitations
 
-1. Push this repository to GitHub.
-2. Import the repository in Vercel.
-3. Select the detected Next.js framework settings.
-4. Deploy—no environment variables or database provisioning are required.
+- Persistent local audio depends on browser quota and storage policy.
+- MusicBrainz artwork quality depends on filename/embedded metadata quality and an internet connection.
+- Browser autoplay policy may require a user gesture.
+- Sonic analysis starts only after the user explicitly plays a track.
+- Route quality improves as the local library and saved-memory history grow.
 
-The metadata route is a standard Next.js route handler and the player’s browser APIs run only in client components, so the project is Vercel-compatible without a filesystem-backed runtime.
+## License
 
-## Limitations
-
-- Persistent local audio depends on available browser quota and user settings.
-- Online metadata enrichment requires an internet connection and a confident MusicBrainz match.
-- Memories and Timeline are intentionally preview-only in this MVP; no memory notes are stored yet.
-
-## Roadmap
-
-- Song memories with mood, place, and date tags
-- Memory timeline
-- Semantic memory search
-- AI-generated memory playlists
-- Optional cloud sync
-
-## Attribution and disclaimer
-
-Echo98 is an independent hackathon project. It is not affiliated with, endorsed by, or connected to Winamp or its owners. The finished app does not ship or expose Webamp.
+MIT. See [LICENSE](LICENSE).

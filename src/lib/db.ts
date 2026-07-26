@@ -1,24 +1,43 @@
 "use client";
 
 import Dexie, { Table } from "dexie";
-import { QueueRecord, SettingRecord, StoredTrack } from "@/types/music";
+import { QueueRecord, SavedRoute, SettingRecord, SongMemory, SonicProfile, StoredTrack } from "@/types/music";
+import { normalizeMemory } from "@/lib/memory";
 
-class Echo98Database extends Dexie {
+class Echo89Database extends Dexie {
   tracks!: Table<StoredTrack, string>;
   settings!: Table<SettingRecord, string>;
   queue!: Table<QueueRecord, number>;
+  memories!: Table<SongMemory, string>;
+  sonicProfiles!: Table<SonicProfile, string>;
+  routes!: Table<SavedRoute, string>;
 
   constructor() {
+    // Keep the original physical database name so existing local libraries
+    // survive the product branding migration from Echo98 to Echo89.
     super("echo98-local-library");
     this.version(1).stores({
       tracks: "id, fileKey, source, createdAt, title, artist, album",
       settings: "key",
       queue: "++id, position, trackId",
     });
+    this.version(2).stores({
+      tracks: "id, fileKey, source, createdAt, title, artist, album",
+      settings: "key",
+      queue: "++id, position, trackId",
+      memories: "id, trackId, memoryDate, createdAt, updatedAt, *moods, isDemo",
+      sonicProfiles: "trackId, status, analysisVersion, updatedAt",
+      routes: "id, createdAt, startMemoryId, destinationMemoryId, *trackIds",
+    }).upgrade(async (transaction) => {
+      const memories = transaction.table<SongMemory, string>("memories");
+      await memories.toCollection().modify((memory) => {
+        Object.assign(memory, normalizeMemory(memory));
+      });
+    });
   }
 }
 
-export const echoDb = typeof window === "undefined" ? null : new Echo98Database();
+export const echoDb = typeof window === "undefined" ? null : new Echo89Database();
 
 export async function saveSetting<T>(key: string, value: T): Promise<void> {
   await echoDb?.settings.put({ key, value });

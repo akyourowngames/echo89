@@ -2,8 +2,13 @@ node_modules
 .next
 .vercel
 out
+coverage
 *.log
 *.tsbuildinfo
+.env
+.env.*
+!.env.example
 .env*.local
-
-.vercel
+/local-audio
+/tmp
+*.tmp

@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- runtime Blob URLs and Cover Art Archive URLs cannot use Next image optimization. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PlayerPreferences, RepeatMode, Track } from "@/types/music";
+import { PlayerPreferences, RepeatMode, SonicProfile, Track } from "@/types/music";
 import { formatDuration } from "@/utils/audio";
 
 interface RetroPlayerProps {
@@ -15,12 +15,14 @@ interface RetroPlayerProps {
   onPreferencesChange: (preferences: PlayerPreferences) => void;
   onRemoveFromQueue: (trackId: string) => void;
   onClearQueue: () => void;
-  onAddMemory: () => void;
+  onAddMemory: (playbackTimestamp: number) => void;
+  onSonicProfile?: (profile: SonicProfile) => void;
+  seekRequest?: { trackId: string; time: number; nonce: number };
 }
 
 const equalizerBands = [60, 170, 480, 1_300, 3_600, 8_000, 14_000];
 
-export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, autoplayRequest, preferences, onPreferencesChange, onRemoveFromQueue, onClearQueue, onAddMemory }: RetroPlayerProps) {
+export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, autoplayRequest, seekRequest, preferences, onPreferencesChange, onRemoveFromQueue, onClearQueue, onAddMemory, onSonicProfile }: RetroPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -31,6 +33,8 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
   const spectrumLevelsRef = useRef<number[]>([]);
   const shouldAutoplayRef = useRef(false);
   const playbackAttemptedRef = useRef(false);
+  const sonicAccumulatorRef = useRef({ frames: 0, energy: 0, brightness: 0, texture: 0, rhythmicity: 0, previousEnergy: 0 });
+  const sonicProfileReportedRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(activeTrack.duration ?? 0);
@@ -101,6 +105,37 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
     const energy = analyser
       ? waveform.reduce((total, sample) => total + Math.abs(sample - 128), 0) / (waveform.length * 128)
       : 0;
+    if (analyser && isPlaying && !sonicProfileReportedRef.current && values.some((value) => value > 0)) {
+      const spectralTotal = values.reduce((total, value) => total + value, 0);
+      const brightness = spectralTotal
+        ? values.reduce((total, value, index) => total + index * value, 0) / (spectralTotal * Math.max(1, values.length - 1))
+        : 0;
+      const arithmeticMean = spectralTotal / Math.max(1, values.length) / 255;
+      const geometricMean = Math.exp(values.reduce((total, value) => total + Math.log(value / 255 + 0.0001), 0) / Math.max(1, values.length));
+      const texture = arithmeticMean > 0 ? Math.min(1, geometricMean / arithmeticMean) : 0;
+      const accumulator = sonicAccumulatorRef.current;
+      const rhythmicity = Math.min(1, Math.abs(energy - accumulator.previousEnergy) * 7 + energy * 0.45);
+      accumulator.frames += 1;
+      accumulator.energy += Math.min(1, energy * 3.4);
+      accumulator.brightness += brightness;
+      accumulator.texture += texture;
+      accumulator.rhythmicity += rhythmicity;
+      accumulator.previousEnergy = energy;
+      if (accumulator.frames >= 120) {
+        const frames = accumulator.frames;
+        sonicProfileReportedRef.current = true;
+        onSonicProfile?.({
+          trackId: activeTrack.id,
+          energy: accumulator.energy / frames,
+          brightness: accumulator.brightness / frames,
+          texture: accumulator.texture / frames,
+          rhythmicity: accumulator.rhythmicity / frames,
+          status: "analyzed",
+          analysisVersion: 1,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
     const now = performance.now() / 1000;
     if (spectrumLevelsRef.current.length !== bars) spectrumLevelsRef.current = Array.from({ length: bars }, () => 0);
 
@@ -134,7 +169,12 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
       }
     }
     if (isPlaying && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) frameRef.current = requestAnimationFrame(drawSpectrum);
-  }, [isPlaying]);
+  }, [activeTrack.id, isPlaying, onSonicProfile]);
+
+  useEffect(() => {
+    sonicProfileReportedRef.current = false;
+    sonicAccumulatorRef.current = { frames: 0, energy: 0, brightness: 0, texture: 0, rhythmicity: 0, previousEnergy: 0 };
+  }, [activeTrack.id]);
 
   useEffect(() => {
     drawSpectrum();
@@ -142,8 +182,20 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
   }, [drawSpectrum]);
 
   useEffect(() => {
-    if (autoplayRequest) { shouldAutoplayRef.current = true; playbackAttemptedRef.current = true; }
-  }, [autoplayRequest]);
+    if (!autoplayRequest) return;
+    shouldAutoplayRef.current = true;
+    playbackAttemptedRef.current = true;
+    const audio = audioRef.current;
+    if (!audio) return;
+    const expectedSource = new URL(activeTrack.url, window.location.href).href;
+    if (audio.currentSrc === expectedSource) {
+      shouldAutoplayRef.current = false;
+      void (async () => {
+        try { initialiseAudioGraph(); await contextRef.current?.resume(); await audio.play(); }
+        catch { onNotice("Playback needs a tap to begin in this browser."); }
+      })();
+    }
+  }, [activeTrack.url, autoplayRequest, initialiseAudioGraph, onNotice]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -160,7 +212,22 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
         catch { onNotice("Playback needs a tap to begin in this browser."); }
       })();
     }
-  }, [activeTrack, initialiseAudioGraph, onNotice]);
+  }, [activeTrack.duration, activeTrack.id, activeTrack.url, initialiseAudioGraph, onNotice]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !seekRequest || seekRequest.trackId !== activeTrack.id) return;
+    const applySeek = () => {
+      const expectedSource = new URL(activeTrack.url, window.location.href).href;
+      if (audio.currentSrc === expectedSource && Number.isFinite(seekRequest.time)) {
+        audio.currentTime = Math.max(0, Math.min(seekRequest.time, Number.isFinite(audio.duration) ? audio.duration : seekRequest.time));
+        setCurrentTime(audio.currentTime);
+      }
+    };
+    if (audio.readyState >= 1) applySeek();
+    else audio.addEventListener("loadedmetadata", applySeek, { once: true });
+    return () => audio.removeEventListener("loadedmetadata", applySeek);
+  }, [activeTrack.id, activeTrack.url, seekRequest]);
 
   useEffect(() => { if (audioRef.current) audioRef.current.volume = effectiveVolume; }, [effectiveVolume]);
   useEffect(() => () => { if (frameRef.current) cancelAnimationFrame(frameRef.current); void contextRef.current?.close(); }, []);
@@ -209,8 +276,8 @@ export function RetroPlayer({ tracks, activeTrack, onTrackChange, onNotice, auto
 
   return <div className="echo-player">
     <audio ref={audioRef} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onEnded={handleEnded} onError={handleAudioError} />
-    <section className="player-art-zone" aria-label="Current album artwork and audio visualization"><div className="artwork-shell"><div className="album-art">{activeTrack.cover ? <img src={activeTrack.cover} alt={`Artwork for ${activeTrack.album ?? activeTrack.title}`} /> : <><span className="art-label">ECHO98<br />PERSONAL<br />ARCHIVE</span><i /><b /></>}</div><span className="art-corner art-corner-one" /><span className="art-corner art-corner-two" /></div><div className="spectrum-wrap"><div className="spectrum-label"><span>LIVE SPECTRUM</span><span>{isPlaying ? "SIGNAL ACTIVE" : "STANDING BY"}</span></div><canvas ref={canvasRef} className="spectrum" aria-label="Audio spectrum visualization" /></div></section>
-    <section className="player-controls-zone" aria-label="Playback controls"><div className="deck-topline"><span className={`source-badge ${activeTrack.source}`}>{activeTrack.source === "local" ? "LOCAL FILE" : "DEMO TRACK"}</span><span>{activeTrack.metadataStatus}</span></div><div className="track-metadata"><p>NOW TRANSMITTING</p><h2>{activeTrack.title}</h2><span>{activeTrack.artist} <i>·</i> {activeTrack.album ?? "Personal collection"}</span></div><div className="progress-block"><input className="progress-range" type="range" min="0" max={displayedDuration || 1} value={Math.min(currentTime, displayedDuration || 1)} onChange={seek} aria-label="Seek through track" /><div><span>{formatDuration(currentTime)}</span><span>{formatDuration(displayedDuration)}</span></div></div><div className="transport"><button className={preferences.shuffle ? "transport-option active" : "transport-option"} onClick={() => updatePreferences({ shuffle: !preferences.shuffle })} aria-pressed={preferences.shuffle} aria-label="Toggle shuffle">⌘</button><button className="transport-button previous" onClick={() => advance(-1)} aria-label="Previous track">‹‹</button><button className="play-button" onClick={togglePlayback} aria-label={isPlaying ? "Pause" : "Play"}>{isPlaying ? <span className="pause-icon"><i /><i /></span> : <span className="play-icon">▶</span>}</button><button className="transport-button next" onClick={() => advance(1)} aria-label="Next track">››</button><button className={preferences.repeat !== "off" ? "transport-option active" : "transport-option"} onClick={cycleRepeat} aria-pressed={preferences.repeat !== "off"} aria-label={`Repeat: ${preferences.repeat}`}><span>↻</span>{preferences.repeat === "one" && <sup>1</sup>}</button></div><div className="deck-utility"><label className="volume-control"><span>VOL</span><input type="range" min="0" max="1" step="0.01" value={preferences.volume} onChange={(event) => updatePreferences({ volume: Number(event.target.value), muted: false })} aria-label="Volume" /></label><button className={preferences.muted ? "mute-button muted" : "mute-button"} onClick={() => updatePreferences({ muted: !preferences.muted })} aria-pressed={preferences.muted} aria-label={preferences.muted ? "Unmute" : "Mute"}>{preferences.muted ? "MUTED" : "MUTE"}</button><button className="memory-button" onClick={onAddMemory}>+ Add memory <span>soon</span></button></div>{audioError && <p className="audio-error">This audio could not play. The rest of your library is safe on this device.</p>}</section>
+    <section className="player-art-zone" aria-label="Current album artwork and audio visualization"><div className="artwork-shell"><div className="album-art"><span className="art-label">ECHO89<br />PERSONAL<br />ARCHIVE</span><i /><b />{activeTrack.cover && <img src={activeTrack.cover} alt={`Artwork for ${activeTrack.album ?? activeTrack.title}`} onError={(event) => { event.currentTarget.style.display = "none"; }} />}</div><span className="art-corner art-corner-one" /><span className="art-corner art-corner-two" /></div><div className="spectrum-wrap"><div className="spectrum-label"><span>LIVE SPECTRUM</span><span>{isPlaying ? "SIGNAL ACTIVE" : "STANDING BY"}</span></div><canvas ref={canvasRef} className="spectrum" aria-label="Audio spectrum visualization" /></div></section>
+    <section className="player-controls-zone" aria-label="Playback controls"><div className="deck-topline"><span className={`source-badge ${activeTrack.source}`}>{activeTrack.source === "local" ? "LOCAL FILE" : "DEMO TRACK"}</span><span>{activeTrack.metadataStatus}</span></div><div className="track-metadata"><p>NOW TRANSMITTING</p><h2>{activeTrack.title}</h2><span>{activeTrack.artist} <i>·</i> {activeTrack.album ?? "Personal collection"}</span></div><div className="progress-block"><input className="progress-range" type="range" min="0" max={displayedDuration || 1} value={Math.min(currentTime, displayedDuration || 1)} onChange={seek} aria-label="Seek through track" /><div><span>{formatDuration(currentTime)}</span><span>{formatDuration(displayedDuration)}</span></div></div><div className="transport"><button className={preferences.shuffle ? "transport-option active" : "transport-option"} onClick={() => updatePreferences({ shuffle: !preferences.shuffle })} aria-pressed={preferences.shuffle} aria-label="Toggle shuffle">⌘</button><button className="transport-button previous" onClick={() => advance(-1)} aria-label="Previous track">‹‹</button><button className="play-button" onClick={togglePlayback} aria-label={isPlaying ? "Pause" : "Play"}>{isPlaying ? <span className="pause-icon"><i /><i /></span> : <span className="play-icon">▶</span>}</button><button className="transport-button next" onClick={() => advance(1)} aria-label="Next track">››</button><button className={preferences.repeat !== "off" ? "transport-option active" : "transport-option"} onClick={cycleRepeat} aria-pressed={preferences.repeat !== "off"} aria-label={`Repeat: ${preferences.repeat}`}><span>↻</span>{preferences.repeat === "one" && <sup>1</sup>}</button></div><div className="deck-utility"><label className="volume-control"><span>VOL</span><input type="range" min="0" max="1" step="0.01" value={preferences.volume} onChange={(event) => updatePreferences({ volume: Number(event.target.value), muted: false })} aria-label="Volume" /></label><button className={preferences.muted ? "mute-button muted" : "mute-button"} onClick={() => updatePreferences({ muted: !preferences.muted })} aria-pressed={preferences.muted} aria-label={preferences.muted ? "Unmute" : "Mute"}>{preferences.muted ? "MUTED" : "MUTE"}</button><button className="memory-button" onClick={() => onAddMemory(currentTime)}>Capture this moment <span>↗</span></button></div>{audioError && <p className="audio-error">This audio could not play. The rest of your library is safe on this device.</p>}</section>
     <aside className="queue-zone" aria-label="Playback queue"><div className="queue-header"><div><p>UP NEXT</p><h3>Queue</h3></div><div><span>{tracks.length} tracks</span><button className="queue-clear" onClick={onClearQueue} disabled={!tracks.length}>Clear</button></div></div><div className="queue-list">{tracks.map((track, index) => <div className={track.id === activeTrack.id ? "queue-item active" : "queue-item"} key={track.id}><button className="queue-select" onClick={() => chooseTrack(track)}><span>{String(index + 1).padStart(2, "0")}</span><span className="queue-track"><strong>{track.title}</strong><small>{track.artist}</small></span>{track.id === activeTrack.id ? <i className="queue-playing">|||</i> : <i>▶</i>}</button><button className="queue-remove" onClick={() => onRemoveFromQueue(track.id)} aria-label={`Remove ${track.title} from queue`}>×</button></div>)}</div><button className="equalizer-toggle" onClick={() => setShowEqualizer((current) => !current)} aria-expanded={showEqualizer}><span>≋</span> Equalizer <b>{showEqualizer ? "−" : "+"}</b></button></aside>
     <section className={showEqualizer ? "equalizer-panel open" : "equalizer-panel"} aria-label="Equalizer controls"><div className="equalizer-title"><div><p>FREQUENCY SCULPTOR</p><h3>Equalizer</h3></div><button onClick={() => { setEqValues(equalizerBands.map(() => 0)); filtersRef.current.forEach((filter) => { filter.gain.value = 0; }); }}>Reset</button></div><div className="equalizer-bands">{equalizerBands.map((frequency, index) => <label key={frequency}><span>{frequency >= 1000 ? `${frequency / 1000}k` : frequency}</span><input type="range" min="-12" max="12" step="1" value={eqValues[index]} onChange={(event) => setEqualizer(index, Number(event.target.value))} aria-label={`${frequency} hertz equalizer`} /><output>{eqValues[index] > 0 ? "+" : ""}{eqValues[index]}</output></label>)}</div></section>
   </div>;

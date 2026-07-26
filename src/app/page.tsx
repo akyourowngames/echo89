@@ -1,14 +1,38 @@
 "use client";
 
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RetroPlayer } from "@/components/RetroPlayer";
-import { MemoryPreviewDialog } from "@/components/MemoryPreviewDialog";
+import { CommandBar } from "@/components/CommandBar";
+import { MemoryCaptureDialog, MemoryDraft } from "@/components/MemoryCaptureDialog";
+import { MemoryConstellation } from "@/components/MemoryConstellation";
+import { MemoryReplayOverlay } from "@/components/MemoryReplayOverlay";
+import { MemoryRoutes } from "@/components/MemoryRoutes";
+import { MemoryTimeline } from "@/components/MemoryTimeline";
 import { MusicLibrary, LibrarySort } from "@/components/MusicLibrary";
+import { RetroPlayer } from "@/components/RetroPlayer";
 import { StorageIndicator } from "@/components/StorageIndicator";
-import { ThemeSwitcher, Theme } from "@/components/ThemeSwitcher";
+import { Theme, ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { demoTracks } from "@/data/demoTracks";
 import { echoDb, readSetting, saveSetting } from "@/lib/db";
-import { MetadataEnrichment, PlayerPreferences, StoredTrack, Track } from "@/types/music";
+import {
+  CommandIntent,
+  analyzeMemoryFallback,
+  demoMemories,
+  generateMemoryRoute,
+  makeBackup,
+  validateBackup,
+  validateMemoryDNA,
+} from "@/lib/memory";
+import {
+  AppView,
+  EmotionalProfile,
+  MetadataEnrichment,
+  PlayerPreferences,
+  SavedRoute,
+  SongMemory,
+  SonicProfile,
+  StoredTrack,
+  Track,
+} from "@/types/music";
 import { fromStoredTrack, isSupportedAudio, parseLocalTrack, revokeTrackUrls, toStoredTrack } from "@/utils/audio";
 
 const themes: Record<Theme, { label: string; description: string }> = {
@@ -19,7 +43,12 @@ const themes: Record<Theme, { label: string; description: string }> = {
 
 const defaultPreferences: PlayerPreferences = { volume: 0.78, muted: false, shuffle: false, repeat: "off" };
 
+function moodProfile(mood: string): EmotionalProfile {
+  return analyzeMemoryFallback({ note: mood, moods: mood ? [mood] : ["Reflective"] }).emotionalProfile;
+}
+
 export default function Home() {
+  const [view, setView] = useState<AppView>("player");
   const [theme, setTheme] = useState<Theme>("neon");
   const [localTracks, setLocalTracks] = useState<Track[]>([]);
   const [queueIds, setQueueIds] = useState<string[]>(demoTracks.map((track) => track.id));
@@ -29,17 +58,43 @@ export default function Home() {
   const [sort, setSort] = useState<LibrarySort>("recent");
   const [notice, setNotice] = useState("Ready for a little time travel.");
   const [autoplayRequest, setAutoplayRequest] = useState(0);
+  const [seekRequest, setSeekRequest] = useState<{ trackId: string; time: number; nonce: number }>();
   const [hydrated, setHydrated] = useState(false);
   const [storage, setStorage] = useState<{ usage?: number; quota?: number }>({});
   const [enriching, setEnriching] = useState<Set<string>>(new Set());
-  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
+  const [memories, setMemories] = useState<SongMemory[]>([]);
+  const [routes, setRoutes] = useState<SavedRoute[]>([]);
+  const [sonicProfiles, setSonicProfiles] = useState<Record<string, SonicProfile>>({});
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureTimestamp, setCaptureTimestamp] = useState(0);
+  const [editingMemory, setEditingMemory] = useState<SongMemory>();
+  const [replayMemory, setReplayMemory] = useState<SongMemory>();
+  const [routeStartId, setRouteStartId] = useState<string>();
+  const [routeDestinationId, setRouteDestinationId] = useState<string>();
+  const [activeRoute, setActiveRoute] = useState<SavedRoute>();
+  const [timelineSearch, setTimelineSearch] = useState("");
+  const [online, setOnline] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
   const localTracksRef = useRef<Track[]>([]);
 
   const library = useMemo(() => [...demoTracks, ...localTracks], [localTracks]);
   const activeTrack = library.find((track) => track.id === activeId) ?? library[0];
   const queue = useMemo(() => queueIds.map((id) => library.find((track) => track.id === id)).filter((track): track is Track => Boolean(track)), [library, queueIds]);
   const playerQueue = queue.length ? queue : activeTrack ? [activeTrack] : [];
+  const captureTrack = useMemo<Track | undefined>(() => {
+    if (!editingMemory) return activeTrack;
+    return library.find((track) => track.id === editingMemory.trackId) ?? {
+      id: editingMemory.trackId,
+      title: editingMemory.trackTitle,
+      artist: editingMemory.artist,
+      album: editingMemory.album,
+      url: "",
+      source: "local",
+      metadataStatus: "fallback",
+      createdAt: editingMemory.createdAt,
+    };
+  }, [activeTrack, editingMemory, library]);
 
   const updateStorageEstimate = useCallback(async () => {
     if (!navigator.storage?.estimate) return;
@@ -47,9 +102,59 @@ export default function Home() {
     setStorage({ usage: estimate.usage, quota: estimate.quota });
   }, []);
 
+  const updateTrack = useCallback((id: string, update: Partial<Track>) => {
+    setLocalTracks((current) => current.map((track) => track.id === id ? { ...track, ...update } : track));
+    const db = echoDb;
+    if (!db) return;
+    void db.tracks.get(id).then((stored) => {
+      if (!stored) return;
+      const { url: _url, cover, objectUrl: _objectUrl, artworkObjectUrl: _artworkObjectUrl, ...persistedUpdate } = update;
+      const artworkUrl = cover && !cover.startsWith("blob:") ? cover : stored.artworkUrl;
+      void db.tracks.put({ ...stored, ...persistedUpdate, artworkUrl } as StoredTrack);
+    });
+  }, []);
+
+  const enrichTrack = useCallback(async (track: Track, silent = false) => {
+    if (track.source !== "local") return;
+    if (track.cover && track.metadataStatus === "embedded") {
+      if (!silent) setNotice("This file already contains embedded artwork and metadata.");
+      return;
+    }
+    setEnriching((current) => new Set(current).add(track.id));
+    try {
+      const response = await fetch("/api/music/metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: track.title, artist: track.artist, album: track.album, originalFileName: track.originalFileName }),
+      });
+      const payload = await response.json() as { match?: MetadataEnrichment | null; error?: string };
+      if (!response.ok || !payload.match) {
+        updateTrack(track.id, { metadataStatus: "failed" });
+        if (!silent) setNotice(payload.error || "No confident artwork match was found. Your local metadata was kept.");
+        return;
+      }
+      const match = payload.match;
+      updateTrack(track.id, { ...match, cover: track.cover || match.artworkUrl, metadataStatus: "enriched" });
+      if (!silent) setNotice(`Artwork and metadata found for ${match.title}. Only text metadata was shared.`);
+    } catch {
+      updateTrack(track.id, { metadataStatus: "failed" });
+      if (!silent) setNotice("Artwork lookup is offline. Playback and local metadata still work.");
+    } finally {
+      setEnriching((current) => { const next = new Set(current); next.delete(track.id); return next; });
+    }
+  }, [updateTrack]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    setOnline(navigator.onLine);
+    const refresh = () => setOnline(navigator.onLine);
+    window.addEventListener("online", refresh);
+    window.addEventListener("offline", refresh);
+    return () => { window.removeEventListener("online", refresh); window.removeEventListener("offline", refresh); };
+  }, []);
 
   useEffect(() => { localTracksRef.current = localTracks; }, [localTracks]);
 
@@ -57,9 +162,12 @@ export default function Home() {
     const hydrate = async () => {
       if (!echoDb) { setHydrated(true); return; }
       try {
-        const [storedTracks, storedQueue, savedTheme, savedPreferences, savedActiveId] = await Promise.all([
+        const [storedTracks, storedQueue, storedMemories, storedRoutes, storedSonicProfiles, savedTheme, savedPreferences, savedActiveId] = await Promise.all([
           echoDb.tracks.toArray(),
           echoDb.queue.orderBy("position").toArray(),
+          echoDb.memories.toArray(),
+          echoDb.routes.orderBy("createdAt").reverse().toArray(),
+          echoDb.sonicProfiles.toArray(),
           readSetting<Theme>("theme"),
           readSetting<PlayerPreferences>("player-preferences"),
           readSetting<string>("active-track"),
@@ -67,12 +175,18 @@ export default function Home() {
         const restoredTracks = storedTracks.map(fromStoredTrack).filter((track) => Boolean(track.url));
         const available = [...demoTracks, ...restoredTracks];
         const restoredQueue = storedQueue.map((entry) => entry.trackId).filter((id) => available.some((track) => track.id === id));
+        const initialMemories = storedMemories.length ? storedMemories : demoMemories();
+        if (!storedMemories.length) await echoDb.memories.bulkPut(initialMemories);
         setLocalTracks(restoredTracks);
+        setMemories(initialMemories);
+        setRoutes(storedRoutes);
+        setSonicProfiles(Object.fromEntries(storedSonicProfiles.map((profile) => [profile.trackId, profile])));
         if (restoredQueue.length) setQueueIds(restoredQueue);
         if (savedTheme && themes[savedTheme]) setTheme(savedTheme);
         if (savedPreferences) setPreferences({ ...defaultPreferences, ...savedPreferences });
         if (savedActiveId && available.some((track) => track.id === savedActiveId)) setActiveId(savedActiveId);
         await updateStorageEstimate();
+        restoredTracks.filter((track) => !track.cover).forEach((track) => { void enrichTrack(track, true); });
       } catch {
         setNotice("Local storage is unavailable. You can still play music this session.");
       } finally {
@@ -80,7 +194,7 @@ export default function Home() {
       }
     };
     void hydrate();
-  }, [updateStorageEstimate]);
+  }, [enrichTrack, updateStorageEstimate]);
 
   useEffect(() => () => localTracksRef.current.forEach(revokeTrackUrls), []);
 
@@ -99,47 +213,6 @@ export default function Home() {
       await db.queue.bulkAdd(queueIds.map((trackId, position) => ({ trackId, position })));
     });
   }, [hydrated, queueIds]);
-
-  const updateTrack = useCallback((id: string, update: Partial<Track>) => {
-    setLocalTracks((current) => current.map((track) => track.id === id ? { ...track, ...update } : track));
-    const db = echoDb;
-    if (db) {
-      void db.tracks.get(id).then((stored) => {
-        if (!stored) return;
-        const { url: _url, cover, objectUrl: _objectUrl, artworkObjectUrl: _artworkObjectUrl, ...persistedUpdate } = update;
-        void db.tracks.put({ ...stored, ...persistedUpdate, ...(cover?.startsWith("http") ? { artworkUrl: cover } : {}) } as StoredTrack);
-      });
-    }
-  }, []);
-
-  const enrichTrack = useCallback(async (track: Track) => {
-    if (track.source !== "local" || track.metadataStatus === "embedded" || track.artist === "On this device") {
-      setNotice(track.artist === "On this device" ? "Add artist metadata to this file before enrichment." : "Embedded metadata is already preferred for this track.");
-      return;
-    }
-    setEnriching((current) => new Set(current).add(track.id));
-    try {
-      const response = await fetch("/api/music/metadata", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: track.title, artist: track.artist, album: track.album }),
-      });
-      const payload = await response.json() as { match?: MetadataEnrichment | null; error?: string };
-      if (!response.ok || !payload.match) {
-        updateTrack(track.id, { metadataStatus: "failed" });
-        setNotice(payload.error || "No confident online match was found. Your local metadata was kept.");
-        return;
-      }
-      const match = payload.match;
-      updateTrack(track.id, { ...match, cover: track.cover || match.artworkUrl, metadataStatus: "enriched" });
-      setNotice(`Metadata enriched for ${match.title}. Only text metadata was shared.`);
-    } catch {
-      updateTrack(track.id, { metadataStatus: "failed" });
-      setNotice("Metadata lookup is unavailable. Playback and local metadata still work.");
-    } finally {
-      setEnriching((current) => { const next = new Set(current); next.delete(track.id); return next; });
-    }
-  }, [updateTrack]);
 
   const handleImport = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -164,16 +237,24 @@ export default function Home() {
         setNotice(error instanceof DOMException && error.name === "QuotaExceededError" ? "Browser storage is full. The tracks remain available for this session." : "Tracks imported, but could not be saved for the next visit.");
       }
     }
-    setNotice(`${tracks.length} local ${tracks.length === 1 ? "track" : "tracks"} added. Music stays on this device.`);
+    tracks.filter((track) => !track.cover).forEach((track) => { void enrichTrack(track, true); });
+    setNotice(`${tracks.length} local ${tracks.length === 1 ? "track" : "tracks"} added. Coverless files are being matched automatically.`);
     event.target.value = "";
-  }, [localTracks, updateStorageEstimate]);
+  }, [enrichTrack, localTracks, updateStorageEstimate]);
 
   const playTrack = useCallback((track: Track) => {
     setQueueIds((current) => [track.id, ...current.filter((id) => id !== track.id)]);
     setActiveId(track.id);
     setAutoplayRequest((request) => request + 1);
+    setView("player");
     setNotice(`Now loading ${track.title}.`);
   }, []);
+
+  const openTrack = useCallback((trackId: string) => {
+    const track = library.find((item) => item.id === trackId);
+    if (track) playTrack(track);
+    else setNotice("That memory is safe, but its track needs to be re-imported.");
+  }, [library, playTrack]);
 
   const addToQueue = useCallback((track: Track) => {
     setQueueIds((current) => current.includes(track.id) ? current : [...current, track.id]);
@@ -195,53 +276,271 @@ export default function Home() {
     revokeTrackUrls(track);
     setLocalTracks((current) => current.filter((item) => item.id !== track.id));
     setQueueIds((current) => current.filter((id) => id !== track.id));
-    if (activeId === track.id) {
-      setActiveId(demoTracks[0].id);
-      setAutoplayRequest((request) => request + 1);
-    }
+    if (activeId === track.id) setActiveId(demoTracks[0].id);
     try {
       await echoDb?.tracks.delete(track.id);
       await updateStorageEstimate();
-      setNotice(`${track.title} removed from this device.`);
-    } catch { setNotice("The track was removed from the library, but browser storage could not be updated."); }
+      setNotice(`${track.title} removed. Its memories remain in your timeline.`);
+    } catch { setNotice("The track left the library, but browser storage could not be updated."); }
   }, [activeId, updateStorageEstimate]);
+
+  const openCapture = useCallback((timestamp: number) => {
+    setEditingMemory(undefined);
+    setCaptureTimestamp(timestamp);
+    setCaptureOpen(true);
+  }, []);
+
+  const saveMemory = useCallback(async (draft: MemoryDraft) => {
+    if (!captureTrack) return;
+    const now = new Date().toISOString();
+    const fallback = analyzeMemoryFallback(draft);
+    const remoteArtwork = captureTrack.cover && !captureTrack.cover.startsWith("blob:") ? captureTrack.cover : undefined;
+    const memory: SongMemory = {
+      id: editingMemory?.id ?? `memory-${crypto.randomUUID()}`,
+      trackId: editingMemory?.trackId ?? captureTrack.id,
+      trackTitle: editingMemory?.trackTitle ?? captureTrack.title,
+      artist: editingMemory?.artist ?? captureTrack.artist,
+      album: editingMemory?.album ?? captureTrack.album,
+      artworkUrl: editingMemory?.artworkUrl ?? remoteArtwork,
+      title: draft.title || `${captureTrack.title} — ${new Date(`${draft.memoryDate}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`,
+      note: draft.note,
+      memoryDate: draft.memoryDate,
+      approximateTime: draft.approximateTime,
+      place: draft.place,
+      people: draft.people,
+      photoBlob: draft.photoBlob,
+      playbackTimestamp: draft.playbackTimestamp,
+      moods: fallback.moods,
+      sceneTags: fallback.sceneTags,
+      emotionalProfile: fallback.emotionalProfile,
+      visualProfile: fallback.visualProfile,
+      aiStatus: "pending",
+      isDemo: editingMemory?.isDemo ? false : undefined,
+      createdAt: editingMemory?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    try {
+      await echoDb?.memories.put(memory);
+      setMemories((current) => [memory, ...current.filter((item) => item.id !== memory.id)]);
+      const locallyAnalyzed = { ...memory, aiStatus: "fallback" as const };
+      await echoDb?.memories.put(locallyAnalyzed);
+      setMemories((current) => current.map((item) => item.id === memory.id ? locallyAnalyzed : item));
+      setCaptureOpen(false);
+      setEditingMemory(undefined);
+      setNotice("Memory saved locally. Deterministic Memory DNA is ready.");
+
+      void fetch("/api/memories/enrich", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: memory.title,
+          note: memory.note,
+          moods: draft.moods,
+          place: memory.place,
+          trackTitle: memory.trackTitle,
+          artist: memory.artist,
+          album: memory.album,
+        }),
+      }).then(async (response) => {
+        if (!response.ok) return;
+        const payload = await response.json() as { dna?: unknown };
+        const dna = validateMemoryDNA(payload.dna);
+        if (!dna) return;
+        const enriched: SongMemory = { ...locallyAnalyzed, ...dna, aiStatus: "complete", updatedAt: new Date().toISOString() };
+        await echoDb?.memories.put(enriched);
+        setMemories((current) => current.map((item) => item.id === enriched.id ? enriched : item));
+        setNotice("Memory DNA enriched privately through the server route.");
+      }).catch(() => undefined);
+    } catch (error) {
+      setNotice(error instanceof DOMException && error.name === "QuotaExceededError" ? "Browser storage is full. Export your memories, then free some local space." : "This memory could not be saved. Your note remains open.");
+    }
+  }, [captureTrack, editingMemory]);
+
+  const replayMoment = useCallback((memory: SongMemory) => {
+    setReplayMemory(memory);
+    const track = library.find((item) => item.id === memory.trackId);
+    if (!track) { setNotice("The memory is open, but its audio needs to be re-imported."); setView("player"); return; }
+    setQueueIds((current) => [track.id, ...current.filter((id) => id !== track.id)]);
+    setActiveId(track.id);
+    setSeekRequest({ trackId: track.id, time: memory.playbackTimestamp ?? 0, nonce: Date.now() });
+    setAutoplayRequest((request) => request + 1);
+    setView("player");
+    setNotice(`Replaying “${memory.title}”.`);
+  }, [library]);
+
+  const editMemory = useCallback((memory: SongMemory) => {
+    setEditingMemory(memory);
+    setCaptureTimestamp(memory.playbackTimestamp ?? 0);
+    setCaptureOpen(true);
+  }, []);
+
+  const deleteMemory = useCallback(async (memory: SongMemory) => {
+    if (!window.confirm(`Delete “${memory.title}”? The associated song will stay in your library.`)) return;
+    await echoDb?.memories.delete(memory.id);
+    setMemories((current) => current.filter((item) => item.id !== memory.id));
+    if (replayMemory?.id === memory.id) setReplayMemory(undefined);
+    setNotice("Memory deleted. The song was not touched.");
+  }, [replayMemory?.id]);
+
+  const generateRoute = useCallback(async (input: { startMemoryId?: string; destinationMemoryId?: string; startMood?: string; destinationMood?: string; count: number }): Promise<SavedRoute | null> => {
+    if (!library.length) { setNotice("Import or restore a track before generating a route."); return null; }
+    const startMemory = memories.find((memory) => memory.id === input.startMemoryId);
+    const destinationMemory = memories.find((memory) => memory.id === input.destinationMemoryId);
+    const start = startMemory?.emotionalProfile ?? moodProfile(input.startMood ?? "Reflective");
+    const destination = destinationMemory?.emotionalProfile ?? moodProfile(input.destinationMood ?? "Hopeful");
+    const startLabel = startMemory?.title ?? input.startMood ?? "Origin";
+    const destinationLabel = destinationMemory?.title ?? input.destinationMood ?? "Destination";
+    const seed = `${startMemory?.id ?? input.startMood}|${destinationMemory?.id ?? input.destinationMood}|${input.count}|${library.map((track) => track.id).sort().join(",")}`;
+    const generated = generateMemoryRoute({ tracks: library, memories, start, destination, count: input.count, seed, sonicProfiles });
+    const route: SavedRoute = {
+      ...generated,
+      id: `route-${crypto.randomUUID()}`,
+      title: `From ${startLabel} to ${destinationLabel}`,
+      startMemoryId: startMemory?.id,
+      destinationMemoryId: destinationMemory?.id,
+      startMood: input.startMood,
+      destinationMood: input.destinationMood,
+      createdAt: new Date().toISOString(),
+    };
+    await echoDb?.routes.put(route);
+    setRoutes((current) => [route, ...current]);
+    setNotice(`Route saved with ${route.trackIds.length} reproducible stages.`);
+    return route;
+  }, [library, memories, sonicProfiles]);
+
+  const saveSonicProfile = useCallback((profile: SonicProfile) => {
+    setSonicProfiles((current) => ({ ...current, [profile.trackId]: profile }));
+    void echoDb?.sonicProfiles.put(profile);
+  }, []);
+
+  const startRoute = useCallback((route: SavedRoute) => {
+    const routeTracks = route.trackIds.map((id) => library.find((track) => track.id === id)).filter((track): track is Track => Boolean(track));
+    const firstPlayable = routeTracks.find((track) => Boolean(track.url));
+    if (!firstPlayable) { setNotice("This route has no available audio. Re-import one of its tracks."); return; }
+    setQueueIds(routeTracks.map((track) => track.id));
+    setActiveId(firstPlayable.id);
+    setActiveRoute(route);
+    setReplayMemory(undefined);
+    setAutoplayRequest((request) => request + 1);
+    setView("player");
+    setNotice(`Route mode started: ${route.title}.`);
+  }, [library]);
+
+  const deleteRoute = useCallback(async (route: SavedRoute) => {
+    if (!window.confirm(`Delete route “${route.title}”?`)) return;
+    await echoDb?.routes.delete(route.id);
+    setRoutes((current) => current.filter((item) => item.id !== route.id));
+    if (activeRoute?.id === route.id) setActiveRoute(undefined);
+  }, [activeRoute?.id]);
+
+  const exportData = useCallback(() => {
+    const backup = makeBackup(memories, routes, { theme, preferences });
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `echo89-memory-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setNotice("Memory backup exported. Audio and photos were intentionally excluded.");
+  }, [memories, preferences, routes, theme]);
+
+  const importData = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const backup = validateBackup(JSON.parse(await file.text()));
+      if (!backup) { setNotice("That file is not a valid Echo89 memory backup."); return; }
+      const memoryMap = new Map(memories.map((memory) => [memory.id, memory]));
+      backup.memories.forEach((memory) => {
+        const existing = memoryMap.get(memory.id);
+        if (!existing || memory.updatedAt > existing.updatedAt) memoryMap.set(memory.id, memory);
+      });
+      const routeMap = new Map(routes.map((route) => [route.id, route]));
+      backup.routes.forEach((route) => { if (!routeMap.has(route.id)) routeMap.set(route.id, route); });
+      const mergedMemories = [...memoryMap.values()];
+      const mergedRoutes = [...routeMap.values()];
+      await echoDb?.memories.bulkPut(mergedMemories);
+      await echoDb?.routes.bulkPut(mergedRoutes);
+      setMemories(mergedMemories);
+      setRoutes(mergedRoutes);
+      setNotice(`Imported ${backup.memories.length} memories with duplicate-safe merging.`);
+    } catch {
+      setNotice("That backup could not be read. No existing data was changed.");
+    }
+  }, [memories, routes]);
+
+  const executeCommand = useCallback((intent: CommandIntent) => {
+    if (intent.type === "navigate") { setView(intent.view); return; }
+    if (intent.type === "search") { setTimelineSearch(intent.query); setView("timeline"); return; }
+    if (intent.type === "replay-latest") {
+      const latest = memories.slice().sort((left, right) => right.memoryDate.localeCompare(left.memoryDate))[0];
+      if (latest) replayMoment(latest); else setNotice("Capture a memory before trying to replay one.");
+      return;
+    }
+    if (intent.type === "route") {
+      setView("routes");
+      void generateRoute({ startMood: intent.startMood, destinationMood: intent.destinationMood, count: Math.min(5, library.length) });
+    }
+  }, [generateRoute, library.length, memories, replayMoment]);
 
   const requestPersistentStorage = async () => {
     if (!navigator.storage?.persist) { setNotice("Persistent storage is not available in this browser."); return; }
     const granted = await navigator.storage.persist();
-    setNotice(granted ? "Browser storage protection enabled for Echo98." : "Your browser will manage storage automatically.");
+    setNotice(granted ? "Browser storage protection enabled for Echo89." : "Your browser will manage storage automatically.");
     await updateStorageEstimate();
   };
 
+  const activeRouteStage = activeRoute?.stages.findIndex((stage) => stage.trackId === activeId) ?? -1;
+
   return <main className="app-shell">
-    <video className="hero-video" autoPlay muted loop playsInline poster="/echo98-still.png" aria-hidden="true"><source src="/video/echo98-sunset.mp4" type="video/mp4" /></video>
+    <video className="hero-video" autoPlay muted loop playsInline poster="/echo89-still.png" aria-hidden="true"><source src="/video/echo89-sunset.mp4" type="video/mp4" /></video>
     <div className="video-wash" /><div className="grain" aria-hidden="true" />
     <div className="particle-field" aria-hidden="true">{Array.from({ length: 24 }, (_, index) => <span key={index} style={{ "--i": index } as React.CSSProperties} />)}</div>
 
     <header className="topbar">
-      <a className="brand" href="#player" aria-label="Echo98 home"><span className="brand-mark"><i /><i /><i /></span><span>ECHO<span>98</span></span></a>
-      <div className="topbar-center"><span className="live-dot" /> LOCAL FREQUENCY <span className="topbar-slash">/</span> 2026</div>
-      <button className="import-top" onClick={() => inputRef.current?.click()}><span>+</span> Import music</button>
+      <button className="brand brand-button" onClick={() => setView("player")} aria-label="Echo89 home"><span className="brand-mark"><i /><i /><i /></span><span>ECHO<span>89</span></span></button>
+      <div className="topbar-center"><span className={online ? "live-dot" : "live-dot offline"} /> {online ? "LOCAL FREQUENCY" : "OFFLINE · LOCAL MODE"} <span className="topbar-slash">/</span> 2026</div>
+      <div className="topbar-actions"><CommandBar onExecute={executeCommand} /><button className="import-top" onClick={() => inputRef.current?.click()}><span>+</span> Import music</button></div>
     </header>
 
     <div className="workspace">
       <aside className="sidebar"><nav aria-label="Main navigation">
-        <a href="#player" className="nav-item active"><span>01</span> Player</a><a href="#library" className="nav-item"><span>02</span> Library <b>{library.length}</b></a><a href="#future" className="nav-item muted"><span>03</span> Memories <em>soon</em></a><a href="#future" className="nav-item muted"><span>04</span> Timeline <em>soon</em></a>
-      </nav><div className="sidebar-bottom"><p>YOUR DEVICE<br />YOUR SOUND</p><div className="storage-line"><i /> 100% local</div></div></aside>
+        {([
+          ["player", "01", "Player", ""],
+          ["library", "02", "Library", library.length.toString()],
+          ["memories", "03", "Memories", memories.length.toString()],
+          ["timeline", "04", "Timeline", memories.length.toString()],
+          ["routes", "05", "Routes", routes.length.toString()],
+        ] as Array<[AppView, string, string, string]>).map(([key, index, label, count]) => <button key={key} onClick={() => setView(key)} className={view === key ? "nav-item active" : "nav-item"}><span>{index}</span>{label}{count && <b>{count}</b>}</button>)}
+      </nav><div className="sidebar-bottom"><p>YOUR DEVICE<br />YOUR SOUND<br />YOUR MEMORIES</p><div className="storage-line"><i /> 100% local</div><div className="data-actions"><button onClick={exportData}>Export memories</button><button onClick={() => backupInputRef.current?.click()}>Import backup</button></div></div></aside>
 
       <section className="content">
-        <div className="intro-row"><div><p className="eyebrow">PERSONAL AUDIO ARCHIVE</p><h1>Play the songs.<br /><em>Keep the feeling.</em></h1></div><div className="intro-copy">Classic music players played files.<br />Echo98 is built to remember what they meant.</div></div>
-        {activeTrack && <section id="player" className="player-stage" aria-label="Music player"><div className="stage-label"><span>NOW PLAYING</span><span>{String(Math.max(0, playerQueue.findIndex((track) => track.id === activeTrack.id)) + 1).padStart(2, "0")} / {String(playerQueue.length).padStart(2, "0")}</span></div><RetroPlayer tracks={playerQueue} activeTrack={activeTrack} onTrackChange={setActiveId} onNotice={setNotice} autoplayRequest={autoplayRequest} preferences={preferences} onPreferencesChange={setPreferences} onRemoveFromQueue={removeFromQueue} onClearQueue={clearQueue} onAddMemory={() => setMemoryDialogOpen(true)} /><div className="stage-noise">ECHO98 // PERSONAL TRANSMISSION</div><p className="player-notice" aria-live="polite">{notice}</p></section>}
+        {(view === "player" || view === "library") && <div className="intro-row"><div><p className="eyebrow">PERSONAL AUDIO ARCHIVE</p><h1>Play the songs.<br /><em>Keep the feeling.</em></h1></div><div className="intro-copy">Classic music players played files.<br />Echo89 remembers what they meant.</div></div>}
 
-        <section id="library" className="library-section"><div className="section-heading"><div><p className="eyebrow">YOUR COLLECTION</p><h2>Library <sup>{library.length.toString().padStart(2, "0")}</sup></h2></div><div className="library-actions"><label className="search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tracks" aria-label="Search music library" /></label><button className="import-button" onClick={() => inputRef.current?.click()}>Import music <span>↗</span></button></div></div>
+        {view === "player" && activeTrack && <section id="player" className="player-stage" aria-label="Music player"><div className="stage-label"><span>NOW PLAYING</span><span>{String(Math.max(0, playerQueue.findIndex((track) => track.id === activeTrack.id)) + 1).padStart(2, "0")} / {String(playerQueue.length).padStart(2, "0")}</span></div>
+          <RetroPlayer tracks={playerQueue} activeTrack={activeTrack} onTrackChange={setActiveId} onNotice={setNotice} autoplayRequest={autoplayRequest} seekRequest={seekRequest} preferences={preferences} onPreferencesChange={setPreferences} onRemoveFromQueue={removeFromQueue} onClearQueue={clearQueue} onAddMemory={openCapture} onSonicProfile={saveSonicProfile} />
+          {activeRoute && <div className="route-mode-banner"><div><p>MEMORY ROUTE ACTIVE</p><strong>{activeRoute.title}</strong></div><div><span>Stage {Math.max(1, activeRouteStage + 1)} / {activeRoute.stages.length}</span><b>{activeRoute.stages[Math.max(0, activeRouteStage)]?.label}</b></div><i><b style={{ width: `${((Math.max(0, activeRouteStage) + 1) / activeRoute.stages.length) * 100}%` }} /></i><button onClick={() => setActiveRoute(undefined)}>Exit route</button></div>}
+          <div className="stage-noise">ECHO89 // PERSONAL TRANSMISSION</div><p className="player-notice" aria-live="polite">{notice}</p>
+          {replayMemory && <MemoryReplayOverlay memory={replayMemory} track={library.find((track) => track.id === replayMemory.trackId)} onClose={() => setReplayMemory(undefined)} />}
+        </section>}
+
+        {view === "library" && <section id="library" className="library-section library-standalone"><div className="section-heading"><div><p className="eyebrow">YOUR COLLECTION</p><h2>Library <sup>{library.length.toString().padStart(2, "0")}</sup></h2></div><div className="library-actions"><label className="search"><span>⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tracks" aria-label="Search music library" /></label><button className="import-button" onClick={() => inputRef.current?.click()}>Import music <span>↗</span></button></div></div>
           <div className="library-toolbar"><label>Sort <select value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)} aria-label="Sort music library"><option value="recent">Recently added</option><option value="title">Title</option><option value="artist">Artist</option></select></label><StorageIndicator usage={storage.usage} quota={storage.quota} onRequestPersistentStorage={requestPersistentStorage} /></div>
           <MusicLibrary tracks={library} search={search} sort={sort} onPlay={playTrack} onAddToQueue={addToQueue} onRemove={removeFromLibrary} onEnrich={enrichTrack} enriching={enriching} />
-        </section>
-        <section id="future" className="future-card"><div className="future-number">02</div><div><p className="eyebrow">THE NEXT FREQUENCY</p><h2>Music is more than metadata.</h2><p>Phase one keeps your sound private and in your hands. Soon, Echo98 will help you trace the people, places, and moments hiding inside each song.</p></div><span className="coming">COMING SOON</span></section>
+          <p className="player-notice" aria-live="polite">{notice}</p>
+        </section>}
+
+        {view === "memories" && <MemoryConstellation memories={memories} tracks={library} onReplay={replayMoment} onOpenTrack={openTrack} onUseAsRouteStart={(id) => { setRouteStartId(id); setView("routes"); }} onUseAsRouteEnd={(id) => { setRouteDestinationId(id); setView("routes"); }} />}
+        {view === "timeline" && <MemoryTimeline memories={memories} tracks={library} commandSearch={timelineSearch} onReplay={replayMoment} onEdit={editMemory} onDelete={deleteMemory} onOpenTrack={openTrack} />}
+        {view === "routes" && <MemoryRoutes memories={memories} tracks={library} routes={routes} initialStartId={routeStartId} initialDestinationId={routeDestinationId} onGenerate={generateRoute} onStart={startRoute} onDelete={deleteRoute} />}
       </section>
     </div>
     <ThemeSwitcher theme={theme} themes={themes} onChange={setTheme} />
-    <MemoryPreviewDialog open={memoryDialogOpen} track={activeTrack} onClose={() => setMemoryDialogOpen(false)} />
+    <MemoryCaptureDialog open={captureOpen} track={captureTrack} playbackTimestamp={captureTimestamp} initialMemory={editingMemory} onClose={() => { setCaptureOpen(false); setEditingMemory(undefined); }} onSave={saveMemory} />
     <input ref={inputRef} className="sr-only" type="file" accept="audio/*" multiple onChange={handleImport} aria-label="Import music from your device" />
+    <input ref={backupInputRef} className="sr-only" type="file" accept="application/json,.json" onChange={importData} aria-label="Import Echo89 memory backup" />
   </main>;
 }

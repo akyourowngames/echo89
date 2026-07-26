@@ -31,12 +31,12 @@ export function MusicLibrary({ tracks, search, sort, onPlay, onAddToQueue, onRem
   return <div className="track-list" role="list">
     {filteredTracks.map((track, index) => <article className="track-row" key={track.id} role="listitem">
       <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
-      <span className="track-art">{track.cover ? <img src={track.cover} alt="" /> : <i>{initials(track)}</i>}</span>
+      <span className="track-art"><i>{initials(track)}</i>{track.cover && <img src={track.cover} alt="" onError={(event) => { event.currentTarget.style.display = "none"; }} />}</span>
       <span className="track-title"><strong>{track.title}</strong><small>{track.artist}{track.album ? ` · ${track.album}` : ""}</small></span>
       <span className={`source-badge ${track.source}`}>{track.source === "demo" ? "DEMO" : "LOCAL"}</span>
       <span className={`metadata-badge ${track.metadataStatus}`}>{enriching.has(track.id) ? "LOOKING UP" : track.metadataStatus}</span>
       <span className="track-duration">{formatDuration(track.duration)}</span>
-      <div className="track-actions"><button className="add-track" onClick={() => onPlay(track)} aria-label={`Play ${track.title}`}><span>▶</span> Play</button><button className="row-utility" onClick={() => onAddToQueue(track)} aria-label={`Add ${track.title} to queue`}>+</button>{track.source === "local" && <button className="row-utility" onClick={() => onEnrich(track)} disabled={enriching.has(track.id)} aria-label={`Enrich metadata for ${track.title}`}>✦</button>}{track.source === "local" && <button className="row-utility destructive" onClick={() => onRemove(track)} aria-label={`Remove ${track.title} from library`}>×</button>}</div>
+      <div className="track-actions"><button className="add-track" onClick={() => onPlay(track)} aria-label={`Play ${track.title}`}><span>▶</span> Play</button><button className="row-utility" onClick={() => onAddToQueue(track)} aria-label={`Add ${track.title} to queue`}>+</button>{track.source === "local" && <button className="row-utility artwork-action" onClick={() => onEnrich(track)} disabled={enriching.has(track.id)} aria-label={`Find artwork and metadata for ${track.title}`} title="Find artwork">✦</button>}{track.source === "local" && <button className="row-utility destructive" onClick={() => onRemove(track)} aria-label={`Remove ${track.title} from library`}>×</button>}</div>
     </article>)}
   </div>;
 }

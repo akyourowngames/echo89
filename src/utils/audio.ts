@@ -12,7 +12,21 @@ export function fingerprintFile(file: File): string {
 }
 
 export function cleanTrackTitle(fileName: string): string {
-  return fileName.replace(/\.[^/.]+$/, "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim() || "Untitled local track";
+  return fileName
+    .replace(/\.[^/.]+$/, "")
+    .replace(/\((?:www\.)?[\w.-]+\.(?:com|net|org|pm|io)\)/gi, "")
+    .replace(/\[(?:www\.)?[\w.-]+\.(?:com|net|org|pm|io)\]/gi, "")
+    .replace(/^\s*\d{1,3}[.\s_-]+/, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() || "Untitled local track";
+}
+
+export function filenameMetadata(fileName: string): { title: string; artist?: string } {
+  const cleaned = cleanTrackTitle(fileName);
+  const split = cleaned.split(/\s+-\s+|\s+–\s+|\s+—\s+/).map((part) => part.trim()).filter(Boolean);
+  if (split.length >= 2) return { artist: split[0], title: split.slice(1).join(" - ") };
+  return { title: cleaned };
 }
 
 function artworkFromMetadata(data?: Uint8Array, format?: string): Blob | undefined {
@@ -21,11 +35,12 @@ function artworkFromMetadata(data?: Uint8Array, format?: string): Blob | undefin
 }
 
 export async function parseLocalTrack(file: File): Promise<{ track: Track; audioBlob: Blob; artworkBlob?: Blob }> {
-  const fallbackTitle = cleanTrackTitle(file.name);
+  const fallback = filenameMetadata(file.name);
+  const fallbackTitle = fallback.title;
   const fingerprint = fingerprintFile(file);
   let metadataStatus: Track["metadataStatus"] = "fallback";
   let title = fallbackTitle;
-  let artist = "On this device";
+  let artist = fallback.artist || "On this device";
   let album: string | undefined;
   let year: number | undefined;
   let duration: number | undefined;

@@ -17,7 +17,6 @@ import { echoDb, readSetting, saveSetting } from "@/lib/db";
 import {
   CommandIntent,
   analyzeMemoryFallback,
-  demoMemories,
   generateMemoryRoute,
   makeBackup,
   validateBackup,
@@ -165,7 +164,7 @@ export default function Home() {
     const hydrate = async () => {
       if (!echoDb) { setHydrated(true); return; }
       try {
-        const [storedTracks, storedQueue, storedMemories, storedRoutes, storedSonicProfiles, savedTheme, savedPreferences, savedActiveId, demoMemoriesInitialized, savedRecentTrackIds] = await Promise.all([
+        const [storedTracks, storedQueue, storedMemories, storedRoutes, storedSonicProfiles, savedTheme, savedPreferences, savedActiveId, savedRecentTrackIds] = await Promise.all([
           echoDb.tracks.toArray(),
           echoDb.queue.orderBy("position").toArray(),
           echoDb.memories.toArray(),
@@ -174,16 +173,14 @@ export default function Home() {
           readSetting<Theme>("theme"),
           readSetting<PlayerPreferences>("player-preferences"),
           readSetting<string>("active-track"),
-          readSetting<boolean>("demo-memories-initialized"),
           readSetting<string[]>("recent-track-ids"),
         ]);
         const restoredTracks = storedTracks.map(fromStoredTrack).filter((track) => Boolean(track.url));
         const available = [...demoTracks, ...restoredTracks];
         const restoredQueue = storedQueue.map((entry) => entry.trackId).filter((id) => available.some((track) => track.id === id));
-        const shouldSeedDemos = !storedMemories.length && !demoMemoriesInitialized;
-        const initialMemories = storedMemories.length ? storedMemories : shouldSeedDemos ? demoMemories() : [];
-        if (shouldSeedDemos) await echoDb.memories.bulkPut(initialMemories);
-        if (storedMemories.length || shouldSeedDemos) await saveSetting("demo-memories-initialized", true);
+        const staleDemoMemoryIds = storedMemories.filter((memory) => memory.isDemo || memory.id.startsWith("demo-memory-")).map((memory) => memory.id);
+        const initialMemories = storedMemories.filter((memory) => !staleDemoMemoryIds.includes(memory.id));
+        if (staleDemoMemoryIds.length) await echoDb.memories.bulkDelete(staleDemoMemoryIds);
         setLocalTracks(restoredTracks);
         setMemories(initialMemories);
         setRoutes(storedRoutes);
@@ -356,15 +353,26 @@ export default function Home() {
           album: memory.album,
         }),
       }).then(async (response) => {
-        if (!response.ok) return;
-        const payload = await response.json() as { dna?: unknown };
+        const payload = await response.json() as { dna?: unknown; model?: string; error?: string };
+        if (!response.ok) {
+          const failed: SongMemory = { ...locallyAnalyzed, aiStatus: "failed", updatedAt: new Date().toISOString() };
+          await echoDb?.memories.put(failed);
+          setMemories((current) => current.map((item) => item.id === failed.id ? failed : item));
+          setNotice(payload.error || "Kilo could not enrich this moment. Local Memory DNA remains active.");
+          return;
+        }
         const dna = validateMemoryDNA(payload.dna);
         if (!dna) return;
         const enriched: SongMemory = { ...locallyAnalyzed, ...dna, aiStatus: "complete", updatedAt: new Date().toISOString() };
         await echoDb?.memories.put(enriched);
         setMemories((current) => current.map((item) => item.id === enriched.id ? enriched : item));
-        setNotice("Memory DNA enriched through Kilo's server-side route.");
-      }).catch(() => undefined);
+        setNotice(`Kilo enriched this memory${payload.model ? ` with ${payload.model}` : ""}.`);
+      }).catch(async () => {
+        const failed: SongMemory = { ...locallyAnalyzed, aiStatus: "failed", updatedAt: new Date().toISOString() };
+        await echoDb?.memories.put(failed);
+        setMemories((current) => current.map((item) => item.id === failed.id ? failed : item));
+        setNotice("Kilo is unreachable. Local Memory DNA remains active.");
+      });
     } catch (error) {
       setNotice(error instanceof DOMException && error.name === "QuotaExceededError" ? "Browser storage is full. Export your memories, then free some local space." : "This memory could not be saved. Your note remains open.");
     }
@@ -545,7 +553,7 @@ export default function Home() {
       <section className="content">
         {(view === "player" || view === "library") && <div className="intro-row"><div><p className="eyebrow">PERSONAL AUDIO ARCHIVE</p><h1>Play the songs.<br /><em>Keep the feeling.</em></h1></div><div className="intro-copy">Classic music players played files.<br />Echo89 remembers what they meant.</div></div>}
 
-        {view === "player" && activeTrack && <section id="player" className="player-stage" aria-label="Music player"><div className="stage-label"><span>NOW PLAYING</span><span>{String(Math.max(0, playerQueue.findIndex((track) => track.id === activeTrack.id)) + 1).padStart(2, "0")} / {String(playerQueue.length).padStart(2, "0")}</span></div>
+        {activeTrack && <section id="player" className={view === "player" ? "player-stage" : "player-stage player-stage-background"} aria-label="Music player" aria-hidden={view !== "player"}><div className="stage-label"><span>NOW PLAYING</span><span>{String(Math.max(0, playerQueue.findIndex((track) => track.id === activeTrack.id)) + 1).padStart(2, "0")} / {String(playerQueue.length).padStart(2, "0")}</span></div>
           <RetroPlayer tracks={playerQueue} activeTrack={activeTrack} onTrackChange={setActiveId} onPlaybackStart={rememberPlayback} onNotice={setNotice} autoplayRequest={autoplayRequest} seekRequest={seekRequest} preferences={preferences} onPreferencesChange={setPreferences} onRemoveFromQueue={removeFromQueue} onClearQueue={clearQueue} onAddMemory={openCapture} onSonicProfile={saveSonicProfile} />
           {activeRoute && <div className="route-mode-banner"><div><p>MEMORY ROUTE ACTIVE</p><strong>{activeRoute.title}</strong></div><div><span>Stage {Math.max(1, activeRouteStage + 1)} / {activeRoute.stages.length}</span><b>{activeRoute.stages[Math.max(0, activeRouteStage)]?.label}</b></div><i><b style={{ width: `${((Math.max(0, activeRouteStage) + 1) / activeRoute.stages.length) * 100}%` }} /></i><button onClick={() => setJourneyOpen(true)}>Open journey</button><button onClick={() => { setActiveRoute(undefined); setJourneyOpen(false); }}>Exit route</button></div>}
           <div className="stage-noise">ECHO89 // PERSONAL TRANSMISSION</div><p className="player-notice" aria-live="polite">{notice}</p>

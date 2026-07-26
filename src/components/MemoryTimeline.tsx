@@ -56,7 +56,7 @@ export function MemoryTimeline({ memories, tracks, commandSearch, onReplay, onEd
       const track = tracks.find((item) => item.id === memory.trackId);
       return <article className="memory-card" key={memory.id}>
         <MemoryVisual memory={memory} track={track} />
-        <div className="memory-card-copy"><div className="memory-meta"><span>{memory.memoryDate}{memory.approximateTime ? ` · ${memory.approximateTime}` : ""}</span><b className={`analysis-status ${memory.aiStatus}`}>{memory.aiStatus === "complete" ? "AI ENRICHED" : memory.aiStatus === "fallback" ? "LOCALLY ANALYZED" : "ENRICHMENT UNAVAILABLE"}</b></div>
+        <div className="memory-card-copy"><div className="memory-meta"><span>{memory.memoryDate}{memory.approximateTime ? ` · ${memory.approximateTime}` : ""}</span><b className={`analysis-status ${memory.aiStatus}`}>{memory.aiStatus === "complete" ? "KILO ENRICHED" : memory.aiStatus === "fallback" ? "LOCAL DNA" : "KILO UNAVAILABLE"}</b></div>
           <h3>{memory.title}</h3><p>{memory.note}</p><div className="memory-song"><strong>{memory.trackTitle}</strong> — {memory.artist}{memory.playbackTimestamp !== undefined ? ` · ${formatDuration(memory.playbackTimestamp)}` : ""}</div>
           <div className="memory-tags">{memory.moods.map((tag) => <span key={tag}>{tag}</span>)}{memory.place && <span>⌖ {memory.place}</span>}{!track && <span className="missing">Re-import track</span>}</div>
         </div>

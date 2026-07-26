@@ -100,7 +100,7 @@ export function MemoryCaptureDialog({ open, track, playbackTimestamp, initialMem
         <label className="photo-input">Add private photo<input type="file" accept="image/*" onChange={(event) => setPhotoBlob(event.target.files?.[0])} /><span>{photoBlob ? "Photo ready · stored locally" : "Choose image"}</span></label>
       </div>
       <div className="dialog-actions"><button type="button" onClick={onClose}>Cancel</button><button className="dialog-done" type="submit" disabled={saving || !note.trim() || !track}>{saving ? "Saving…" : initialMemory ? "Save changes" : "Save memory"}</button></div>
-      <p className="privacy-note">Saved to this browser first. Photos and audio never leave your device.</p>
+      <p className="privacy-note">Saved to this browser first. Photos and audio never leave your device. Kilo can optionally enrich the text fields after saving; local Memory DNA is always ready first.</p>
     </form>
   </div>;
 }

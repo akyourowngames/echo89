@@ -264,12 +264,12 @@ export function generateMemoryRoute(input: {
 
 export function positionMemory(memory: SongMemory): { x: number; y: number; radius: number } {
   const jitter = hashString(memory.id);
-  const jitterX = ((jitter & 255) / 255 - 0.5) * 6;
-  const jitterY = (((jitter >>> 8) & 255) / 255 - 0.5) * 6;
+  const jitterX = ((jitter & 255) / 255 - 0.5) * 4;
+  const jitterY = (((jitter >>> 8) & 255) / 255 - 0.5) * 4;
   return {
     x: 10 + memory.emotionalProfile.energy * 80 + jitterX,
     y: 90 - memory.emotionalProfile.valence * 80 + jitterY,
-    radius: 2.4 + memory.emotionalProfile.intensity * 4.2,
+    radius: 1.8 + memory.emotionalProfile.intensity * 2.5,
   };
 }
 
@@ -354,29 +354,4 @@ export function normalizeMemory(memory: SongMemory): SongMemory {
     aiStatus: memory.aiStatus ?? "fallback",
     updatedAt: memory.updatedAt || memory.createdAt || new Date().toISOString(),
   };
-}
-
-export function demoMemories(): SongMemory[] {
-  const seeds = [
-    { id: "demo-memory-build", trackId: "demo-01", trackTitle: "Golden Hour Drive", title: "First late-night build", note: "The room was quiet, the deadline was close, and the idea finally started to feel real.", moods: ["Nervous", "Focused", "Hopeful"], place: "Demo workspace", playbackTimestamp: 3, memoryDate: "2026-07-19" },
-    { id: "demo-memory-ride", trackId: "demo-02", trackTitle: "Palm Signal", title: "A quiet ride home", note: "Streetlights moved across the window while the day slowly let go.", moods: ["Calm", "Nostalgic"], place: "Demo night bus", playbackTimestamp: 2, memoryDate: "2026-07-20" },
-    { id: "demo-memory-worked", trackId: "demo-01", trackTitle: "Golden Hour Drive", title: "The moment it finally worked", note: "One small green check changed the whole temperature of the room.", moods: ["Joyful", "Confident", "Grateful"], place: "Demo workspace", playbackTimestamp: 6, memoryDate: "2026-07-21" },
-  ];
-  return seeds.map((seed) => {
-    const dna = analyzeMemoryFallback(seed);
-    const createdAt = `${seed.memoryDate}T20:00:00.000Z`;
-    return {
-      ...seed,
-      artist: "Echo89 Studio",
-      album: "Open Skies",
-      people: [],
-      sceneTags: dna.sceneTags,
-      emotionalProfile: dna.emotionalProfile,
-      visualProfile: dna.visualProfile,
-      aiStatus: "fallback",
-      isDemo: true,
-      createdAt,
-      updatedAt: createdAt,
-    };
-  });
 }

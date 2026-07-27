@@ -26,9 +26,10 @@ interface MemoryTimelineProps {
   onEdit: (memory: SongMemory) => void;
   onDelete: (memory: SongMemory) => void;
   onOpenTrack: (trackId: string) => void;
+  embedded?: boolean;
 }
 
-export function MemoryTimeline({ memories, tracks, commandSearch, onReplay, onEdit, onDelete, onOpenTrack }: MemoryTimelineProps) {
+export function MemoryTimeline({ memories, tracks, commandSearch, onReplay, onEdit, onDelete, onOpenTrack, embedded = false }: MemoryTimelineProps) {
   const [query, setQuery] = useState("");
   const [mood, setMood] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -43,8 +44,8 @@ export function MemoryTimeline({ memories, tracks, commandSearch, onReplay, onEd
     return result;
   }, {}), [filtered]);
 
-  return <section className="memory-page" id="timeline" aria-labelledby="timeline-title">
-    <header className="memory-page-heading"><div><p className="eyebrow">CHRONICLE</p><h2 id="timeline-title">Memory Timeline <sup>{memories.length.toString().padStart(2, "0")}</sup></h2><p>Your musical life, arranged by when it happened—not when it was streamed.</p></div></header>
+  return <section className={embedded ? "timeline-view" : "memory-page"} id="timeline" aria-labelledby="timeline-title">
+    {!embedded && <header className="memory-page-heading"><div><p className="eyebrow">CHRONICLE</p><h2 id="timeline-title">Moment Timeline <sup>{memories.length.toString().padStart(2, "0")}</sup></h2><p>Your musical life, arranged by when it happened—not when it was streamed.</p></div></header>}
     <div className="memory-toolbar">
       <label className="memory-search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes, songs, moods, places" aria-label="Search memories" /></label>
       <label>Mood<select value={mood} onChange={(event) => setMood(event.target.value)}><option value="">All moods</option>{moodOptions.map((option) => <option key={option}>{option}</option>)}</select></label>
@@ -52,11 +53,11 @@ export function MemoryTimeline({ memories, tracks, commandSearch, onReplay, onEd
       <label>To<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
       <button onClick={() => setOldestFirst((current) => !current)}>{oldestFirst ? "Oldest first" : "Newest first"}</button>
     </div>
-    {!filtered.length ? <div className="memory-empty"><span>○</span><h3>No memories on this frequency.</h3><p>Play a song and choose “Capture this moment,” or loosen the current filters.</p></div> : Object.entries(grouped).map(([group, entries]) => <section className="timeline-group" key={group}><div className="timeline-date"><span>{group}</span><i /></div><div className="timeline-list">{entries.map((memory) => {
+    {!filtered.length ? <div className="memory-empty"><span>○</span><h3>No moments here yet.</h3><p>Play a song and press “Remember this,” or loosen the current filters.</p></div> : Object.entries(grouped).map(([group, entries]) => <section className="timeline-group" key={group}><div className="timeline-date"><span>{group}</span><i /></div><div className="timeline-list">{entries.map((memory) => {
       const track = tracks.find((item) => item.id === memory.trackId);
       return <article className="memory-card" key={memory.id}>
         <MemoryVisual memory={memory} track={track} />
-        <div className="memory-card-copy"><div className="memory-meta"><span>{memory.memoryDate}{memory.approximateTime ? ` · ${memory.approximateTime}` : ""}</span><b className={`analysis-status ${memory.aiStatus}`}>{memory.aiStatus === "complete" ? "KILO ENRICHED" : memory.aiStatus === "fallback" ? "LOCAL DNA" : "KILO UNAVAILABLE"}</b></div>
+        <div className="memory-card-copy"><div className="memory-meta"><span>{memory.memoryDate}{memory.approximateTime ? ` · ${memory.approximateTime}` : ""}</span></div>
           <h3>{memory.title}</h3><p>{memory.note}</p><div className="memory-song"><strong>{memory.trackTitle}</strong> — {memory.artist}{memory.playbackTimestamp !== undefined ? ` · ${formatDuration(memory.playbackTimestamp)}` : ""}</div>
           <div className="memory-tags">{memory.moods.map((tag) => <span key={tag}>{tag}</span>)}{memory.place && <span>⌖ {memory.place}</span>}{!track && <span className="missing">Re-import track</span>}</div>
         </div>

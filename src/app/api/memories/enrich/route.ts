@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
       artist: safeText(body.artist, 120),
       album: safeText(body.album, 120),
     };
-    if (!payload.note) return NextResponse.json({ error: "A memory note is required." }, { status: 400 });
+    if (!payload.note && !payload.trackTitle) return NextResponse.json({ error: "A note or track title is required." }, { status: 400 });
 
     const model = await selectModel();
     const controller = new AbortController();
@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
         messages: [
           {
             role: "system",
-            content: "Convert a music memory into one JSON object only. It must have moods (1-6 strings), sceneTags (1-8 strings), emotionalProfile (energy, valence, intensity, nostalgia, focus as numbers 0-1), and visualProfile (atmosphere, gradientHint, motionHint as short strings). Do not infer diagnoses, trauma, precise locations, people, or events the user did not state.",
+            content: "Convert a music listening moment into one JSON object only. It must have moods (1-6 strings), sceneTags (1-8 strings), emotionalProfile (energy, valence, intensity, nostalgia, focus as numbers 0-1), and visualProfile (atmosphere, gradientHint, motionHint as short strings). Do not infer diagnoses, trauma, precise locations, people, or events the user did not state. If the note is empty, stay neutral and organize only the supplied song and time context; never invent a life event.",
           },
           { role: "user", content: JSON.stringify(payload) },
         ],

@@ -139,16 +139,94 @@ export interface SavedRoute {
   createdAt: string;
 }
 
+export type PlaylistType = "manual" | "smart" | "journey";
+export type SmartMixDirection =
+  | "stable"
+  | "calmer"
+  | "more-energetic"
+  | "brighter"
+  | "darker"
+  | "more-focused"
+  | "more-nostalgic";
+
+export interface SmartMixDefinition {
+  prompt?: string;
+  target: {
+    energy?: number;
+    valence?: number;
+    focus?: number;
+    nostalgia?: number;
+  };
+  direction?: SmartMixDirection;
+  sourceTrackId?: string;
+  sourceMemoryId?: string;
+  durationMinutes?: number;
+  trackCount?: number;
+  excludeRecent?: boolean;
+  rediscoveryWeight?: number;
+  generationVersion: number;
+  seed: string;
+}
+
+export interface SmartMixIntent {
+  title: string;
+  moods: string[];
+  direction?: SmartMixDirection;
+  target: SmartMixDefinition["target"];
+  sceneTags?: string[];
+  durationMinutes?: number;
+  trackCount?: number;
+  useCurrentTrack?: boolean;
+  useMemories?: boolean;
+  preferRediscovery?: boolean;
+  avoidRecent?: boolean;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description?: string;
+  type: PlaylistType;
+  trackIds: string[];
+  coverTrackIds?: string[];
+  prompt?: string;
+  sourceMemoryId?: string;
+  sourceMood?: string;
+  smartDefinition?: SmartMixDefinition;
+  journeyRouteId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ListeningSource = "direct" | "queue" | "playlist" | "smart-mix" | "journey" | "replay-moment";
+
+export interface ListeningEvent {
+  id: string;
+  trackId: string;
+  startedAt: string;
+  completedAt?: string;
+  listenedSeconds: number;
+  meaningful: boolean;
+  completed: boolean;
+  skipped: boolean;
+  source: ListeningSource;
+  playlistId?: string;
+  routeId?: string;
+}
+
 export interface EchoBackup {
   format: "echo89-memory-backup";
-  version: 1;
+  version: 2;
   exportedAt: string;
   memories: Array<Omit<SongMemory, "photoBlob">>;
   routes: SavedRoute[];
+  playlists: Playlist[];
   settings: {
     theme?: string;
     preferences?: PlayerPreferences;
   };
 }
 
-export type AppView = "player" | "library" | "memories" | "timeline" | "routes";
+export type AppView = "player" | "library" | "mixes" | "moments";
+export type MomentsView = "recent" | "timeline" | "map";
+export type MixesView = "playlists" | "smart" | "journeys";

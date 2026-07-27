@@ -145,9 +145,10 @@ describe("commands, filtering, migration, and backup", () => {
   it("normalizes legacy records and validates export/import data", () => {
     const legacy = { ...memory("legacy"), emotionalProfile: undefined, visualProfile: undefined, sceneTags: undefined } as unknown as SongMemory;
     expect(normalizeMemory(legacy).emotionalProfile.energy).toBeGreaterThanOrEqual(0);
-    const backup = makeBackup([memory("one")], [], { theme: "midnight", preferences: { volume: 0.4, muted: true, shuffle: false, repeat: "all" } });
+    const backup = makeBackup([memory("one")], [], [], { theme: "midnight", preferences: { volume: 0.4, muted: true, shuffle: false, repeat: "all" } });
     expect(validateBackup(backup)?.memories).toHaveLength(1);
     expect(validateBackup(backup)?.settings.theme).toBe("midnight");
+    expect(validateBackup({ ...backup, version: 1, playlists: undefined })?.playlists).toEqual([]);
     expect(validateBackup({ ...backup, format: "wrong" })).toBeNull();
   });
 });

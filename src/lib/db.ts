@@ -1,7 +1,16 @@
 "use client";
 
 import Dexie, { Table } from "dexie";
-import { QueueRecord, SavedRoute, SettingRecord, SongMemory, SonicProfile, StoredTrack } from "@/types/music";
+import {
+  ListeningEvent,
+  Playlist,
+  QueueRecord,
+  SavedRoute,
+  SettingRecord,
+  SongMemory,
+  SonicProfile,
+  StoredTrack,
+} from "@/types/music";
 import { normalizeMemory } from "@/lib/memory";
 
 class Echo89Database extends Dexie {
@@ -11,6 +20,8 @@ class Echo89Database extends Dexie {
   memories!: Table<SongMemory, string>;
   sonicProfiles!: Table<SonicProfile, string>;
   routes!: Table<SavedRoute, string>;
+  playlists!: Table<Playlist, string>;
+  listeningEvents!: Table<ListeningEvent, string>;
 
   constructor() {
     // Keep the original physical database name so existing local libraries
@@ -33,6 +44,16 @@ class Echo89Database extends Dexie {
       await memories.toCollection().modify((memory) => {
         Object.assign(memory, normalizeMemory(memory));
       });
+    });
+    this.version(3).stores({
+      tracks: "id, fileKey, source, createdAt, title, artist, album",
+      settings: "key",
+      queue: "++id, position, trackId",
+      memories: "id, trackId, memoryDate, createdAt, updatedAt, *moods, isDemo",
+      sonicProfiles: "trackId, status, analysisVersion, updatedAt",
+      routes: "id, createdAt, startMemoryId, destinationMemoryId, *trackIds",
+      playlists: "id, name, type, createdAt, updatedAt, *trackIds",
+      listeningEvents: "id, trackId, startedAt, completedAt, source, playlistId, routeId",
     });
   }
 }

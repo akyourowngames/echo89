@@ -1,6 +1,6 @@
 "use client";
 
-import { CSSProperties, PointerEvent, useMemo, useState, WheelEvent } from "react";
+import { CSSProperties, PointerEvent, useEffect, useMemo, useState, WheelEvent } from "react";
 import { moodOptions, positionMemory } from "@/lib/memory";
 import { SongMemory, Track } from "@/types/music";
 
@@ -11,6 +11,7 @@ interface MemoryConstellationProps {
   onOpenTrack: (trackId: string) => void;
   onUseAsRouteStart: (memoryId: string) => void;
   onUseAsRouteEnd: (memoryId: string) => void;
+  embedded?: boolean;
 }
 
 type Connection = { from: string; to: string; label: string; kind: "song" | "mood" | "scene" };
@@ -25,17 +26,32 @@ function nodeColor(memory: SongMemory) {
   return `hsl(${hue} 82% ${52 + memory.emotionalProfile.intensity * 14}%)`;
 }
 
-export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, onUseAsRouteStart, onUseAsRouteEnd }: MemoryConstellationProps) {
+function emotionalLabels(memory: SongMemory): string[] {
+  const labels: string[] = [];
+  labels.push(memory.emotionalProfile.energy > 0.68 ? "Energetic" : memory.emotionalProfile.energy < 0.34 ? "Still" : "Steady");
+  labels.push(memory.emotionalProfile.valence > 0.68 ? "Bright" : memory.emotionalProfile.valence < 0.34 ? "Reflective" : "Balanced");
+  if (memory.emotionalProfile.focus > 0.7) labels.push("Focused");
+  if (memory.emotionalProfile.intensity > 0.7) labels.push("Intense");
+  return labels.slice(0, 3);
+}
+
+export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, onUseAsRouteStart, onUseAsRouteEnd, embedded = false }: MemoryConstellationProps) {
   const [selectedId, setSelectedId] = useState<string>();
   const [mood, setMood] = useState("");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState<{ x: number; y: number; originX: number; originY: number }>();
   const visible = useMemo(() => mood ? memories.filter((memory) => memory.moods.includes(mood)) : memories, [memories, mood]);
+  useEffect(() => {
+    if (visible.length <= 2) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    }
+  }, [visible.length]);
   const positions = useMemo(() => {
     const placed: Array<{ id: string; x: number; y: number; radius: number }> = [];
     [...visible].sort((left, right) => left.id.localeCompare(right.id)).forEach((memory, memoryIndex) => {
-      const base = positionMemory(memory);
+      const base = visible.length === 1 ? { x: 50, y: 48, radius: 3.6 } : positionMemory(memory);
       let candidate = { ...base };
       for (let attempt = 0; attempt < 24; attempt += 1) {
         const collides = placed.some((position) => Math.hypot(position.x - candidate.x, position.y - candidate.y) < position.radius + candidate.radius + 3.2);
@@ -64,7 +80,7 @@ export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, o
     }
     return result;
   }, [visible]);
-  const selected = visible.find((memory) => memory.id === selectedId) ?? memories.find((memory) => memory.id === selectedId);
+  const selected = visible.length === 1 ? visible[0] : visible.find((memory) => memory.id === selectedId) ?? memories.find((memory) => memory.id === selectedId);
   const startPan = (event: PointerEvent<SVGSVGElement>) => {
     if ((event.target as Element).closest("[data-memory-node]")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -74,8 +90,8 @@ export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, o
   const endPan = () => setDrag(undefined);
   const onWheel = (event: WheelEvent<SVGSVGElement>) => { event.preventDefault(); setZoom((current) => Math.max(0.65, Math.min(2.4, current + (event.deltaY < 0 ? 0.12 : -0.12)))); };
 
-  return <section className="constellation-page memory-page" id="memories" aria-labelledby="constellation-title">
-    <header className="memory-page-heading"><div><p className="eyebrow">EMOTIONAL CARTOGRAPHY</p><h2 id="constellation-title">Memory Constellation</h2><p>Each node is one moment. Position shows energy and emotional light; a line appears only when memories share a song, mood, or scene.</p></div><div className="constellation-controls"><label>Mood<select value={mood} onChange={(event) => setMood(event.target.value)}><option value="">All signals</option>{moodOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>Reset view</button></div></header>
+  return <section className={embedded ? "constellation-page map-view" : "constellation-page memory-page"} id="memory-map" aria-labelledby="constellation-title">
+    <header className={embedded ? "map-toolbar" : "memory-page-heading"}><div>{!embedded && <p className="eyebrow">EXPLORE VISUALLY</p>}<h2 id="constellation-title">{embedded ? "Your musical memory map" : "Moment Map"}</h2><p>Each node is one saved moment. Lines appear only when moments share a song, mood, or scene.</p></div><div className="constellation-controls"><label>Mood<select value={mood} onChange={(event) => setMood(event.target.value)}><option value="">All moments</option>{moodOptions.map((option) => <option key={option}>{option}</option>)}</select></label><button onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>Fit map</button></div></header>
     {!visible.length ? <div className="memory-empty"><span>✦</span><h3>Your map is clear.</h3><p>Capture a moment while a song is playing and Echo89 will place it here. No demo memories are added.</p></div> : <div className="constellation-layout">
       <div className="constellation-canvas">
         <div className="axis-label axis-calm">LOW ENERGY</div><div className="axis-label axis-energy">HIGH ENERGY</div><div className="axis-label axis-dark">HEAVIER</div><div className="axis-label axis-light">LIGHTER</div>
@@ -89,7 +105,7 @@ export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, o
             })}
             {visible.map((memory, index) => {
               const position = positions.get(memory.id) ?? positionMemory(memory);
-              const isSelected = memory.id === selectedId;
+              const isSelected = memory.id === selectedId || visible.length === 1;
               const color = nodeColor(memory);
               return <g data-memory-node key={memory.id} className={isSelected ? "memory-node selected" : "memory-node"} role="button" tabIndex={0} aria-label={`${memory.title}, ${memory.moods.join(", ")}`} onClick={() => setSelectedId(memory.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedId(memory.id); } }} style={{ color } as CSSProperties}>
                 <circle cx={position.x} cy={position.y} r={position.radius + .9 + memory.emotionalProfile.nostalgia * .9} className="memory-halo" />
@@ -103,7 +119,7 @@ export function MemoryConstellation({ memories, tracks, onReplay, onOpenTrack, o
         </svg>
         <div className="zoom-readout">{Math.round(zoom * 100)}%</div><div className="constellation-caption"><span><i className="memory-key" /> memory</span><span><i className="connection-key" /> shared signal</span><b>{connections.length} links</b></div>
       </div>
-      <aside className="constellation-inspector">{selected ? <><p className="eyebrow">SELECTED MEMORY</p><h3>{selected.title}</h3><p>{selected.note}</p><div className="memory-tags">{selected.moods.map((tag) => <span key={tag}>{tag}</span>)}</div><dl><div><dt>Energy</dt><dd>{Math.round(selected.emotionalProfile.energy * 100)}</dd></div><div><dt>Valence</dt><dd>{Math.round(selected.emotionalProfile.valence * 100)}</dd></div><div><dt>Intensity</dt><dd>{Math.round(selected.emotionalProfile.intensity * 100)}</dd></div></dl><p className="constellation-track">{selected.trackTitle} — {selected.artist}</p><button onClick={() => onReplay(selected)}>Replay moment</button><button onClick={() => onOpenTrack(selected.trackId)} disabled={!tracks.some((track) => track.id === selected.trackId)}>Play associated song</button><div className="route-pair"><button onClick={() => onUseAsRouteStart(selected.id)}>Set as route origin</button><button onClick={() => onUseAsRouteEnd(selected.id)}>Set as destination</button></div></> : <><p className="eyebrow">READING THE MAP</p><h3>This is your memory graph.</h3><p>Every numbered node is one saved moment. Lines are real relationships, not decoration: a shared song, mood, or scene.</p><p className="constellation-track">Select a node to inspect it or start a route.</p></>}</aside>
+      <aside className="constellation-inspector">{selected ? <><p className="eyebrow">SELECTED MOMENT</p><h3>{selected.title}</h3>{selected.note && <p>{selected.note}</p>}<div className="memory-tags">{emotionalLabels(selected).map((tag) => <span key={tag}>{tag}</span>)}</div><p className="constellation-track">{selected.trackTitle} — {selected.artist}</p><button onClick={() => onReplay(selected)}>Replay moment</button><button onClick={() => onOpenTrack(selected.trackId)} disabled={!tracks.some((track) => track.id === selected.trackId)}>Play associated song</button><div className="route-pair"><button onClick={() => onUseAsRouteStart(selected.id)}>Start a journey here</button><button onClick={() => onUseAsRouteEnd(selected.id)}>Journey toward this</button></div><details className="map-details"><summary>Analysis details</summary><dl><div><dt>Energy</dt><dd>{Math.round(selected.emotionalProfile.energy * 100)}</dd></div><div><dt>Light</dt><dd>{Math.round(selected.emotionalProfile.valence * 100)}</dd></div><div><dt>Intensity</dt><dd>{Math.round(selected.emotionalProfile.intensity * 100)}</dd></div></dl></details></> : <><p className="eyebrow">EXPLORE VISUALLY</p><h3>Select a moment.</h3><p>Every numbered node is one saved moment. A line means two moments genuinely share a song, mood, or scene.</p><p className="constellation-track">{visible.length === 1 ? "Your first moment is centered and ready to explore." : "Select a node to replay it or begin a Journey Mix."}</p></>}</aside>
     </div>}
     <details className="accessible-memory-list"><summary>Accessible list view</summary>{visible.map((memory) => <button key={memory.id} onClick={() => setSelectedId(memory.id)}>{memory.title} — {memory.trackTitle} — {memory.moods.join(", ")}</button>)}</details>
   </section>;

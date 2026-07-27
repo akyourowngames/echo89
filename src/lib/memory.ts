@@ -2,6 +2,7 @@ import {
   EchoBackup,
   EmotionalProfile,
   MemoryDNA,
+  Playlist,
   SavedRoute,
   SongMemory,
   SonicProfile,
@@ -274,10 +275,14 @@ export function positionMemory(memory: SongMemory): { x: number; y: number; radi
 }
 
 export type CommandIntent =
-  | { type: "navigate"; view: "timeline" | "memories" | "routes"; label: string }
+  | { type: "navigate"; view: "moments" | "mixes"; tab?: "recent" | "timeline" | "map" | "playlists" | "smart" | "journeys"; label: string }
   | { type: "search"; query: string; label: string }
   | { type: "replay-latest"; label: string }
   | { type: "route"; startMood: string; destinationMood: string; label: string }
+  | { type: "create-playlist"; name: string; label: string }
+  | { type: "save-queue"; name: string; label: string }
+  | { type: "play-playlist"; name: string; label: string }
+  | { type: "smart-mix"; prompt: string; label: string }
   | { type: "unknown"; label: string };
 
 export function parseCommand(value: string): CommandIntent {
@@ -285,10 +290,21 @@ export function parseCommand(value: string): CommandIntent {
   const lower = query.toLowerCase();
   const route = lower.match(/(?:journey|route|from)\s+(?:from\s+)?([a-z-]+)\s+(?:to|into)\s+([a-z-]+)/);
   if (route) return { type: "route", startMood: capitalize(route[1]), destinationMood: capitalize(route[2]), label: `Build a route from ${route[1]} to ${route[2]}` };
+  const createPlaylist = query.match(/create (?:a )?playlist (?:called|named)\s+(.+)/i);
+  if (createPlaylist) return { type: "create-playlist", name: createPlaylist[1].trim(), label: `Create playlist “${createPlaylist[1].trim()}”` };
+  const saveQueue = query.match(/save (?:my|the) queue as\s+(.+)/i);
+  if (saveQueue) return { type: "save-queue", name: saveQueue[1].trim(), label: `Save the queue as “${saveQueue[1].trim()}”` };
+  const playPlaylist = query.match(/play (?:my )?(.+?) playlist$/i);
+  if (playPlaylist) return { type: "play-playlist", name: playPlaylist[1].trim(), label: `Play the “${playPlaylist[1].trim()}” playlist` };
+  if (/\b(continue this vibe|make it calmer|raise the energy|focus mix|rediscover)\b/.test(lower)) {
+    return { type: "smart-mix", prompt: query, label: `Create a Smart Mix: “${query}”` };
+  }
   if (/\b(latest|last|recent)\b/.test(lower) && /\b(replay|memory|moment)\b/.test(lower)) return { type: "replay-latest", label: "Replay the latest memory" };
-  if (/\b(constellation|map)\b/.test(lower)) return { type: "navigate", view: "memories", label: "Open the Memory Constellation" };
-  if (/\b(timeline|summer|month|year)\b/.test(lower)) return { type: "navigate", view: "timeline", label: "Open the Memory Timeline" };
-  if (/\b(route|journey)\b/.test(lower)) return { type: "navigate", view: "routes", label: "Open Memory Routes" };
+  if (/\b(constellation|map)\b/.test(lower)) return { type: "navigate", view: "moments", tab: "map", label: "Open your musical memory map" };
+  if (/\b(timeline|summer|month|year)\b/.test(lower)) return { type: "navigate", view: "moments", tab: "timeline", label: "Open the Moments timeline" };
+  if (/\b(moment|memory|recent)\b/.test(lower)) return { type: "navigate", view: "moments", tab: "recent", label: "Open recent Moments" };
+  if (/\b(route|journey)\b/.test(lower)) return { type: "navigate", view: "mixes", tab: "journeys", label: "Open Journey Mixes" };
+  if (/\b(playlist|mixes)\b/.test(lower)) return { type: "navigate", view: "mixes", tab: "playlists", label: "Open Mixes" };
   const search = lower.replace(/^(show|find|play|take me back to)\s+/, "").replace(/\b(memories|moments)\b/g, "").trim();
   if (search) return { type: "search", query: search, label: `Search memories for “${search}”` };
   return { type: "unknown", label: "Try mentioning a mood, memory, timeline, map, or route" };
@@ -311,33 +327,44 @@ export function filterMemories(memories: SongMemory[], options: {
   }).sort((left, right) => (options.oldestFirst ? 1 : -1) * left.memoryDate.localeCompare(right.memoryDate));
 }
 
-export function makeBackup(memories: SongMemory[], routes: SavedRoute[], settings: EchoBackup["settings"]): EchoBackup {
+export function makeBackup(memories: SongMemory[], routes: SavedRoute[], playlists: Playlist[], settings: EchoBackup["settings"]): EchoBackup {
   return {
     format: "echo89-memory-backup",
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     memories: memories.map(({ photoBlob: _photoBlob, ...memory }) => memory),
     routes,
+    playlists,
     settings,
   };
 }
 
 export function validateBackup(value: unknown): EchoBackup | null {
   if (!value || typeof value !== "object") return null;
-  const backup = value as Partial<EchoBackup>;
-  if (backup.format !== "echo89-memory-backup" || backup.version !== 1 || !Array.isArray(backup.memories) || !Array.isArray(backup.routes)) return null;
+  const backup = value as Partial<EchoBackup> & { version?: number; playlists?: unknown };
+  if (backup.format !== "echo89-memory-backup" || ![1, 2].includes(backup.version ?? 0) || !Array.isArray(backup.memories) || !Array.isArray(backup.routes)) return null;
   const memories = backup.memories.filter((memory): memory is Omit<SongMemory, "photoBlob"> => {
     if (!memory || typeof memory !== "object") return false;
     const candidate = memory as SongMemory;
     return typeof candidate.id === "string" && typeof candidate.trackId === "string" && typeof candidate.note === "string" && Boolean(validateMemoryDNA(candidate));
   });
   const routes = backup.routes.filter((route): route is SavedRoute => Boolean(route && typeof route.id === "string" && Array.isArray(route.trackIds) && Array.isArray(route.stages)));
+  const playlists = Array.isArray(backup.playlists)
+    ? backup.playlists.filter((playlist): playlist is Playlist => Boolean(
+      playlist
+      && typeof playlist === "object"
+      && typeof (playlist as Playlist).id === "string"
+      && typeof (playlist as Playlist).name === "string"
+      && Array.isArray((playlist as Playlist).trackIds),
+    ))
+    : [];
   return {
     format: "echo89-memory-backup",
-    version: 1,
+    version: 2,
     exportedAt: typeof backup.exportedAt === "string" ? backup.exportedAt : new Date().toISOString(),
     memories,
     routes,
+    playlists,
     settings: backup.settings && typeof backup.settings === "object" ? backup.settings : {},
   };
 }

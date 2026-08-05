@@ -56,6 +56,7 @@ export interface MetadataEnrichment {
   musicBrainzRecordingId: string;
   musicBrainzReleaseId?: string;
   artworkUrl?: string;
+  artworkSource?: "itunes" | "musicbrainz";
 }
 
 export type MemoryAnalysisStatus = "not-requested" | "pending" | "complete" | "fallback" | "failed";

@@ -159,7 +159,7 @@ export default function Home() {
       }
       const match = payload.match;
       let artworkBlob: Blob | undefined;
-      let artworkCover = track.cover || match.artworkUrl;
+      let artworkCover: string | undefined = track.cover;
       if (!track.cover && match.artworkUrl) {
         try {
           const artworkResponse = await fetch(match.artworkUrl, { cache: "force-cache" });
@@ -167,9 +167,11 @@ export default function Home() {
           if (artworkResponse.ok && contentType.startsWith("image/")) {
             artworkBlob = await artworkResponse.blob();
             artworkCover = URL.createObjectURL(artworkBlob);
+          } else {
+            artworkCover = undefined; // No usable art: show the placeholder instead of a broken link.
           }
         } catch {
-          // Keep the proxied URL as an online fallback; metadata remains valid.
+          artworkCover = undefined;
         }
       }
       setLocalTracks((current) => current.map((item) => item.id === track.id ? {
@@ -185,11 +187,13 @@ export default function Home() {
           ...stored,
           ...match,
           artworkBlob: artworkBlob ?? stored.artworkBlob,
-          artworkUrl: match.artworkUrl ?? stored.artworkUrl,
+          // Clear any stale/dead artwork URL when we have a local blob or no online art.
+          artworkUrl: artworkBlob ? undefined : match.artworkUrl,
           metadataStatus: "enriched",
         });
       }
-      if (!silent) setNotice(artworkCover ? `Artwork found and saved locally for ${match.title}.` : `Metadata found for ${match.title}; no cover was published for this release.`);
+      const sourceLabel = match.artworkSource === "itunes" ? "iTunes" : match.artworkSource === "musicbrainz" ? "MusicBrainz" : "an online source";
+      if (!silent) setNotice(artworkCover ? `Artwork found via ${sourceLabel} and saved locally for ${match.title}.` : `Metadata found for ${match.title}; no cover was published for this release.`);
     } catch {
       updateTrack(track.id, { metadataStatus: "failed" });
       if (!silent) setNotice("Artwork lookup is offline. Playback and local metadata still work.");
@@ -249,7 +253,7 @@ export default function Home() {
         if (savedActiveId && available.some((track) => track.id === savedActiveId)) setActiveId(savedActiveId);
         if (Array.isArray(savedRecentTrackIds)) setRecentTrackIds(savedRecentTrackIds.filter((id): id is string => typeof id === "string").slice(0, 20));
         await updateStorageEstimate();
-        restoredTracks.filter((track) => !track.cover).forEach((track) => { void enrichTrack(track, true); });
+        restoredTracks.filter((track) => !track.cover || track.cover.startsWith("/api/music/artwork/proxy")).forEach((track) => { void enrichTrack(track, true); });
       } catch {
         setNotice("Local storage is unavailable. You can still play music this session.");
       } finally {
@@ -301,7 +305,7 @@ export default function Home() {
         setNotice(error instanceof DOMException && error.name === "QuotaExceededError" ? "Browser storage is full. The tracks remain available for this session." : "Tracks imported, but could not be saved for the next visit.");
       }
     }
-    tracks.filter((track) => !track.cover).forEach((track) => { void enrichTrack(track, true); });
+    tracks.filter((track) => !track.cover || track.cover.startsWith("/api/music/artwork/proxy")).forEach((track) => { void enrichTrack(track, true); });
     setNotice(`${tracks.length} local ${tracks.length === 1 ? "track" : "tracks"} added. Coverless files are being matched automatically.`);
     event.target.value = "";
   }, [enrichTrack, localTracks, updateStorageEstimate]);

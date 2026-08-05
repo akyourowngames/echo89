@@ -144,8 +144,8 @@ Next.js App Router
 │   ├── deterministic Smart Mix engine
 │   └── deterministic Journey engine
 └── Server routes
-    ├── /api/music/metadata          sanitized MusicBrainz lookup
-    ├── /api/music/artwork/[id]      cached Cover Art Archive proxy
+    ├── /api/music/metadata          sanitized MusicBrainz lookup + multi-source artwork
+    ├── /api/music/artwork/proxy     SSRF-hardened same-origin image proxy (iTunes, MusicBrainz)
     ├── /api/memories/enrich         optional Kilo enrichment
     └── /api/memories/models         live free-model discovery
 ```
@@ -203,9 +203,12 @@ Audio, photos, file paths, and listening history are excluded. Version 1 Echo89 
 Artwork requires no API key. Echo89 uses this order:
 
 1. Read an embedded file cover.
-2. Match sanitized metadata through MusicBrainz.
-3. Fetch the release cover through the same-origin Cover Art Archive proxy.
-4. Save the resulting image Blob in IndexedDB.
+2. Match sanitized metadata through MusicBrainz for title/artist/year correction.
+3. Resolve cover art from free, no-key sources in priority order:
+   - **iTunes** Search API (broad coverage, upscaled to 600×600) — primary.
+   - **MusicBrainz + Cover Art Archive** — exact-release fallback.
+4. Fetch the chosen cover through the same-origin, SSRF-hardened `/api/music/artwork/proxy` so external services only see the server IP.
+5. Save the resulting image Blob in IndexedDB.
 
 The default Kilo configuration uses an anonymously accessible free model, so an API key is optional. For authenticated Kilo usage:
 

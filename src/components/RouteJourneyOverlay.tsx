@@ -36,7 +36,7 @@ export function RouteJourneyOverlay({ route, activeTrackId, tracks, memories, on
     style={{ "--journey-energy": stage.target.energy, "--journey-valence": stage.target.valence, "--journey-progress": progress } as React.CSSProperties}
   >
     <div className="route-journey-noise" aria-hidden="true" />
-    <header><div><p className="eyebrow">CINEMATIC ROUTE MODE</p><h2>{route.title}</h2></div><button onClick={onExit} autoFocus>Exit route <span>Esc</span></button></header>
+    <header><div><p className="eyebrow">JOURNEY MODE</p><h2>{route.title}</h2></div><button onClick={onExit} autoFocus>Exit Journey <span>Esc</span></button></header>
     <div className="journey-progress" aria-label={`Stage ${stageIndex + 1} of ${route.stages.length}`}>
       {route.stages.map((routeStage, index) => <div className={index === stageIndex ? "active" : index < stageIndex ? "passed" : ""} key={`${routeStage.trackId}-${index}`}><i /><span>{String(index + 1).padStart(2, "0")}</span><b>{routeStage.label}</b></div>)}
       <em style={{ transform: `translateX(${progress * 100}%)` }} aria-hidden="true" />
@@ -49,11 +49,10 @@ export function RouteJourneyOverlay({ route, activeTrackId, tracks, memories, on
       <section className="journey-stage" key={`${route.id}-${stageIndex}`}>
         <p className="eyebrow">STAGE {String(stageIndex + 1).padStart(2, "0")} / {String(route.stages.length).padStart(2, "0")}</p>
         <h3>{stage.label}</h3><p className="journey-reason">{stage.reason}</p>
-        <dl><div><dt>Energy</dt><dd>{clampPercent(stage.target.energy)}</dd></div><div><dt>Light</dt><dd>{clampPercent(stage.target.valence)}</dd></div><div><dt>Intensity</dt><dd>{clampPercent(stage.target.intensity)}</dd></div><div><dt>Focus</dt><dd>{clampPercent(stage.target.focus)}</dd></div></dl>
-        <div className="journey-score">MATCH <strong>{clampPercent(stage.score)}%</strong></div>
+        <details className="journey-analysis"><summary>Why this song?</summary><dl><div><dt>Energy</dt><dd>{clampPercent(stage.target.energy)}</dd></div><div><dt>Light</dt><dd>{clampPercent(stage.target.valence)}</dd></div><div><dt>Intensity</dt><dd>{clampPercent(stage.target.intensity)}</dd></div><div><dt>Focus</dt><dd>{clampPercent(stage.target.focus)}</dd></div></dl><div className="journey-score">FIT <strong>{clampPercent(stage.score)}%</strong></div></details>
       </section>
       <section className="journey-memory" key={memory?.id ?? stage.trackId}>
-        <p className="eyebrow">ASSOCIATED MEMORY</p>{memory ? <><h3>{memory.title}</h3><blockquote>{memory.note}</blockquote><div>{memory.moods.map((mood) => <span key={mood}>{mood}</span>)}</div><small>{memory.memoryDate}{memory.place ? ` · ${memory.place}` : ""}</small></> : <><h3>Waiting for a memory</h3><p>Capture a moment during this song and future routes will use its emotional signal.</p></>}
+        <p className="eyebrow">MOMENT ON THIS SONG</p>{memory ? <><h3>{memory.title}</h3>{memory.note && <blockquote>{memory.note}</blockquote>}<div>{memory.moods.map((mood) => <span key={mood}>{mood}</span>)}</div><small>{memory.memoryDate}{memory.place ? ` · ${memory.place}` : ""}</small></> : <><h3>Just the music</h3><p>This stage does not need a saved moment. You can remember it later if it becomes one.</p></>}
       </section>
     </div>
     <footer><span>JOURNEY PROGRESS</span><i><b style={{ width: `${Math.round((stageIndex + 1) / route.stages.length * 100)}%` }} /></i><strong>{Math.round((stageIndex + 1) / route.stages.length * 100)}%</strong></footer>

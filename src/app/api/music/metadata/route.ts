@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveArtworkSources } from "@/lib/artwork";
 
 export const runtime = "nodejs";
 
@@ -94,6 +95,17 @@ export async function POST(request: NextRequest) {
     const release = match.releases?.find((candidate) => candidate["cover-art-archive"]?.front)
       ?? match.releases?.find((candidate) => candidate["cover-art-archive"]?.artwork)
       ?? match.releases?.[0];
+    let artwork: { url: string; source: "itunes" | "musicbrainz" } | null = null;
+    try {
+      artwork = await resolveArtworkSources({
+        title: match.title ?? title,
+        artist: reliableArtist || match["artist-credit"]?.[0]?.name,
+        album: release?.title || album,
+        musicBrainzReleaseId: release?.id,
+      });
+    } catch {
+      artwork = null;
+    }
     const payload = {
       match: {
         title: match.title,
@@ -102,7 +114,8 @@ export async function POST(request: NextRequest) {
         year: firstYear(release?.date || match["first-release-date"]),
         musicBrainzRecordingId: match.id,
         musicBrainzReleaseId: release?.id,
-        artworkUrl: release?.id ? `/api/music/artwork/${encodeURIComponent(release.id)}` : undefined,
+        artworkUrl: artwork?.url,
+        artworkSource: artwork?.source,
       },
     };
     cache.set(cacheKey, { payload, expiresAt: Date.now() + 1000 * 60 * 60 * 24 });

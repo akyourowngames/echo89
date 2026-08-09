@@ -1,10 +1,73 @@
-# Echo89
+<div align="center">
 
-Echo89 is a local-first music player that remembers moments automatically and turns your songs, moods, and memories into personal mixes.
+<p>
+  <img src="echo89-banner.svg" alt="Echo89 — your songs, your moments, your archive" width="100%" />
+</p>
 
-It modernizes the compact desktop music player without copying a legacy skin: a cinematic custom player, readable controls, a real queue, local playlists, one-click Moments, Smart Mixes, and mood-to-mood Journey Mixes.
+### A local-first, cinematic music player that turns songs into a personal archive
 
-Live app: [echo89.vercel.app](https://echo89.vercel.app)
+**Remember. Mix. Keep it local. — your music, your moments, your archive.**
+
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-echo89.vercel.app-6E40C9?style=for-the-badge&logo=vercel&logoColor=white)](https://echo89.vercel.app)
+[![Last Commit](https://img.shields.io/github/last-commit/akyourowngames/echo89?style=flat-square)](https://github.com/akyourowngames/echo89/commits/main)
+[![Stars](https://img.shields.io/github/stars/akyourowngames/echo89?style=social)](https://github.com/akyourowngames/echo89/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
+[![Built with Next.js](https://img.shields.io/badge/Built%20with-Next.js-black?style=flat-square&logo=next.js&logoColor=white)](#)
+[![Local-first](https://img.shields.io/badge/Local--first-Yes-22C55E?style=flat-square)](#privacy)
+
+<p>
+  <a href="#-highlights">Highlights</a> ·
+  <a href="#-live-demo">Live Demo</a> ·
+  <a href="#-player">Player</a> ·
+  <a href="#-moments">Moments</a> ·
+  <a href="#-smart-mixes">Smart Mixes</a> ·
+  <a href="#-setup">Setup</a> ·
+  <a href="#-support">Support</a>
+</p>
+
+</div>
+
+---
+
+## 🎵 Why Echo89?
+
+> **A music player that remembers.** One click saves a *Moment*; one sentence builds a *Mix*. Local-first by design — your audio never leaves the browser.
+
+Echo89 modernizes the compact desktop player: a cinematic custom UI, readable controls, a real queue, local playlists, one-click **Moments**, **Smart Mixes**, and mood-to-mood **Journey Mixes** — all powered by a deterministic, local engine.
+
+**The three pillars:**
+
+- 🎵 **Remember** — one click captures the song, mood, and moment without breaking playback.
+- 🎚️ **Mix** — Smart Mixes from a sentence; Journey Mixes from mood to mood. AI is optional.
+- 🔒 **Local-first** — audio, artwork, and memories stay in your browser. No accounts, no analytics.
+
+---
+
+## ⚡ Highlights
+
+| | | |
+|---|---|---|
+| 🎚️ **Cinematic player** | 🧠 **One-click Moments** | 🎛️ **Smart Mixes** |
+| HTMLAudioElement + Web Audio viz/equalizer, persistent queue, 3 themes. | Save song, mood, timestamp, artwork — no form, no pause. | Sentence → validated intent → deterministic local track selection. |
+| 🗺️ **Journey Mixes** | 📚 **Local playlists** | ⌨️ **Command bar** |
+| Mood→mood routes with Short/Medium/Long. | Create, reorder, dedupe, queue, "Re-import required" safety. | `Ctrl/Cmd+K` for real product actions, never deletes blindly. |
+| 🔎 **Artwork matching** | 🧬 **Memory DNA** | 🔒 **Private by default** |
+| Embedded → MusicBrainz → iTunes/Cover Art, SSRF-hardened proxy. | Deterministic local mood/scene/emotion profiles. | No cloud audio, no analytics, no third-party trackers. |
+
+---
+
+## 🚀 Live Demo
+
+Try it now: **[echo89.vercel.app](https://echo89.vercel.app)**
+
+<p align="center">
+  <img src="public/echo89-still.png" alt="Echo89 cinematic music player" width="85%" />
+</p>
+<p align="center"><sub>Echo89's cinematic player in action.</sub></p>
+
+---
+
+---
 
 ## Product overview
 
@@ -296,6 +359,34 @@ The files in `public/audio/` are short synthesized WAV signals created for verif
 - Richer playlist cover editing
 - Additional deterministic Smart Mix directions
 - Installable PWA media-session controls
+
+
+---
+
+## 📈 Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=akyourowngames/echo89&type=Date)](https://www.star-history.com/#akyourowngames/echo89&Date)
+
+If Echo89 makes your music feel more personal, a ⭐ helps others find it.
+
+---
+
+## 💬 Support
+
+- **Bug or idea?** [Open an issue](https://github.com/akyourowngames/echo89/issues).
+- **Questions?** Reach out via the [profile README](https://github.com/akyourowngames).
+
+> Built by [@akyourowngames](https://github.com/akyourowngames). Local-first, always learning. 🎶
+
+---
+
+## 🔗 More from the same author
+
+- [friday](https://github.com/akyourowngames/friday) — local-first AI assistant (graph memory, semantic routing, FastAPI/Next.js).
+- [A.N.K.I.T.A](https://github.com/akyourowngames/A.N.K.I.T.A) — Python personal AI assistant with voice, memory, Telegram.
+- [AniKai](https://github.com/akyourowngames/AniKai) — anime discovery web app (Next.js + Vercel).
+
+---
 
 ## License
 
